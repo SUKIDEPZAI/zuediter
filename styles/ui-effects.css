@@ -1,0 +1,56 @@
+/* Zú Editer — Dynamic UI Effects & Card Transitions (Ocean Blue) */
+
+.asset-card,
+.ai-card,
+.effect-card,
+.project-item {
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.2s ease,
+    border-color 0.2s ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .asset-card:hover,
+  .project-item:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 6px 18px rgba(8, 127, 206, 0.16);
+    border-color: var(--accent);
+  }
+}
+
+.asset-card.selected,
+.effect-card.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent), 0 6px 16px rgba(8, 127, 206, 0.2);
+}
+
+.btn,
+.side-tab,
+.ai-tool-pill,
+.tool-btn,
+.inspector-tab {
+  transition: transform 0.14s ease, background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.zu-press-active {
+  transform: scale(0.96) !important;
+}
+
+/* Reduced motion or user-disabled animations */
+[data-ui-animations="off"] *,
+[data-ui-animations="off"] *::before,
+[data-ui-animations="off"] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-ui-animations="auto"] *,
+  [data-ui-animations="auto"] *::before,
+  [data-ui-animations="auto"] *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}

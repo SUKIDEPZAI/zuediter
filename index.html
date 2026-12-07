@@ -26,6 +26,7 @@
   <link rel="stylesheet" href="./styles/inspector.css">
   <link rel="stylesheet" href="./styles/timeline.css">
   <link rel="stylesheet" href="./styles/ai-studio.css">
+  <link rel="stylesheet" href="./styles/ui-effects.css">
   <link rel="stylesheet" href="./styles/responsive.css">
 </head>
 <body>
@@ -44,6 +45,7 @@
         <button class="btn btn-quiet" id="undoBtn" title="Hoàn tác (Ctrl+Z)" disabled>↶</button>
         <button class="btn btn-quiet" id="redoBtn" title="Làm lại (Ctrl+Y)" disabled>↷</button>
         <button class="btn btn-quiet" id="themeToggleBtn" title="Đổi giao diện Sáng / Tối">☀</button>
+        <button class="btn btn-outline hide-mobile" id="uiEffectsBtn" title="Cài đặt hiệu ứng giao diện">✨ Hiệu ứng UI</button>
         <button class="btn btn-outline hide-mobile" id="aiSettingsBtn" title="Cấu hình AI Providers">AI Settings</button>
         <button class="btn btn-outline hide-mobile" id="projectsBtn" title="Mở hoặc quản lý dự án">Dự án</button>
         <button class="btn btn-outline hide-mobile" id="saveBtn" title="Lưu dự án vào trình duyệt">Lưu</button>
@@ -227,6 +229,16 @@
         <button class="btn btn-quiet" id="closeAiSettingsModal">✕</button>
       </div>
       <div class="project-list" id="aiSettingsBody"></div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="uiEffectsModal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="uiEffectsTitle">
+      <div class="modal-header">
+        <h3 id="uiEffectsTitle">Cài đặt Hiệu ứng Giao diện — Zú Editer</h3>
+        <button class="btn btn-quiet" id="closeUiEffectsModal">✕</button>
+      </div>
+      <div class="project-list" id="uiEffectsBody"></div>
     </div>
   </div>
 

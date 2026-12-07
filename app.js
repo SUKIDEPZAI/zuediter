@@ -17,6 +17,11 @@ import { InspectorPanel } from "./js/ui/inspector-panel.js";
 import { AIJobManager } from "./js/ai/ai-job-manager.js";
 import { AIProviderManager } from "./js/ai/ai-provider-manager.js";
 import { AIStudioPanel } from "./js/ui/ai-studio.js";
+import { UIEffectsConfigStore } from "./js/effects/effects-config.js";
+import { AnimationManager } from "./js/effects/animation-manager.js";
+import { UITransitionEngine } from "./js/effects/ui-transition-engine.js";
+import { VisibilityManager } from "./js/effects/visibility-manager.js";
+import { InteractionEffects } from "./js/effects/interaction-effects.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -36,6 +41,11 @@ let inspectorPanel = null;
 let aiJobManager = null;
 let aiProviderManager = null;
 let aiStudioPanel = null;
+let uiEffectsConfig = null;
+let animationManager = null;
+let uiTransitions = null;
+let visibilityManager = null;
+let interactionEffects = null;
 
 let playing = false;
 let rafId = 0;
@@ -512,6 +522,7 @@ async function openProjectsModal() {
 }
 
 function switchPanel(button) {
+  const prevPanel = activePanel;
   document.querySelectorAll(".side-tab").forEach((tab) => tab.classList.remove("active"));
   button.classList.add("active");
   activePanel = button.dataset.panel;
@@ -534,6 +545,7 @@ function switchPanel(button) {
   $("mediaWorkspaceBody").hidden = isAi;
   if (isAi) {
     aiStudioPanel?.render();
+    uiTransitions?.transitionPanel(prevPanel, activePanel, $("aiStudioContainer"), document.querySelectorAll("#aiStudioContainer .ai-card"));
     return;
   }
 
@@ -545,6 +557,107 @@ function switchPanel(button) {
     $("quickCreateInput").value = "";
   }
   renderAssets();
+  uiTransitions?.transitionPanel(prevPanel, activePanel, $("mediaWorkspaceBody"), document.querySelectorAll("#assetGrid .asset-card, #quickCreatePanel:not([hidden])"));
+}
+
+
+function openUiEffectsModal() {
+  const modal = $("uiEffectsModal");
+  const body = $("uiEffectsBody");
+  body.replaceChildren();
+  modal.hidden = false;
+  uiTransitions?.animateModalOpen(modal.querySelector(".modal-card"));
+
+  const cfg = uiEffectsConfig.get();
+  const makeToggle = (label, key) => {
+    const row = document.createElement("div");
+    row.className = "property-row";
+    const lbl = document.createElement("label");
+    lbl.style.flex = "1";
+    lbl.textContent = label;
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = Boolean(cfg[key]);
+    cb.onchange = () => uiEffectsConfig.save({ [key]: cb.checked });
+    row.append(lbl, cb);
+    return row;
+  };
+
+  const speedSel = document.createElement("select");
+  speedSel.className = "tool-select";
+  for (const [v, l] of [["slow", "Chậm (Slow)"], ["normal", "Bình thường (Normal)"], ["fast", "Nhanh (Fast)"], ["instant", "Tức thì (Instant)"]]) {
+    const o = document.createElement("option");
+    o.value = v;
+    o.textContent = l;
+    speedSel.append(o);
+  }
+  speedSel.value = cfg.speed;
+  speedSel.onchange = () => uiEffectsConfig.save({ speed: speedSel.value });
+  const speedRow = document.createElement("div");
+  speedRow.className = "property-row";
+  const speedLbl = document.createElement("label");
+  speedLbl.textContent = "Tốc độ chuyển cảnh";
+  speedLbl.style.flex = "1";
+  speedRow.append(speedLbl, speedSel);
+
+  const intRange = document.createElement("input");
+  intRange.type = "range";
+  intRange.min = "0.2";
+  intRange.max = "1.4";
+  intRange.step = "0.1";
+  intRange.value = String(cfg.intensity);
+  intRange.onchange = () => uiEffectsConfig.save({ intensity: Number(intRange.value) });
+  const intRow = document.createElement("div");
+  intRow.className = "property-row";
+  const intLbl = document.createElement("label");
+  intLbl.textContent = "Cường độ hiệu ứng";
+  intLbl.style.flex = "1";
+  intRow.append(intLbl, intRange);
+
+  const rmSel = document.createElement("select");
+  rmSel.className = "tool-select";
+  for (const [v, l] of [["auto", "Tự động theo hệ điều hành"], ["on", "Luôn giảm chuyển động"], ["off", "Luôn bật đầy đủ"]]) {
+    const o = document.createElement("option");
+    o.value = v;
+    o.textContent = l;
+    rmSel.append(o);
+  }
+  rmSel.value = cfg.reducedMotion;
+  rmSel.onchange = () => uiEffectsConfig.save({ reducedMotion: rmSel.value });
+  const rmRow = document.createElement("div");
+  rmRow.className = "property-row";
+  const rmLbl = document.createElement("label");
+  rmLbl.textContent = "Reduced Motion";
+  rmLbl.style.flex = "1";
+  rmRow.append(rmLbl, rmSel);
+
+  const curSel = document.createElement("select");
+  curSel.className = "tool-select";
+  for (const [v, l] of [["subtle", "Nhẹ (Subtle)"], ["off", "Tắt"]]) {
+    const o = document.createElement("option");
+    o.value = v;
+    o.textContent = l;
+    curSel.append(o);
+  }
+  curSel.value = cfg.cursorEffects;
+  curSel.onchange = () => uiEffectsConfig.save({ cursorEffects: curSel.value });
+  const curRow = document.createElement("div");
+  curRow.className = "property-row";
+  const curLbl = document.createElement("label");
+  curLbl.textContent = "Hiệu ứng tương tác con trỏ";
+  curLbl.style.flex = "1";
+  curRow.append(curLbl, curSel);
+
+  body.append(
+    makeToggle("Bật toàn bộ hiệu ứng giao diện", "enabled"),
+    speedRow,
+    intRow,
+    makeToggle("Hiệu ứng chuyển Tab", "tabTransition"),
+    makeToggle("Hiệu ứng Card (Stagger & FLIP)", "cardAnimation"),
+    makeToggle("Hiệu ứng khi quay lại Tab trình duyệt", "visibilityReturnAnimation"),
+    curRow,
+    rmRow
+  );
 }
 
 function openAiSettingsModal() {
@@ -665,6 +778,12 @@ async function loadCoreEngine() {
 }
 
 async function boot() {
+  uiEffectsConfig = new UIEffectsConfigStore();
+  animationManager = new AnimationManager({ configStore: uiEffectsConfig });
+  uiTransitions = new UITransitionEngine({ configStore: uiEffectsConfig, animationManager });
+  interactionEffects = new InteractionEffects({ configStore: uiEffectsConfig });
+  interactionEffects.init();
+
   themeManager = new ThemeManager({
     onChange: (theme) => {
       updateThemeButtonUI(theme);
@@ -737,8 +856,29 @@ async function boot() {
     onToast: toast,
   });
 
+  $("uiEffectsBtn").onclick = openUiEffectsModal;
+  $("closeUiEffectsModal").onclick = () => ($("uiEffectsModal").hidden = true);
   $("aiSettingsBtn").onclick = openAiSettingsModal;
   $("closeAiSettingsModal").onclick = () => ($("aiSettingsModal").hidden = true);
+
+  visibilityManager = new VisibilityManager({
+    configStore: uiEffectsConfig,
+    animationManager,
+    getUiState: () => ({
+      activePanel,
+      assetScrollTop: document.querySelector(".asset-panel")?.scrollTop || 0,
+      timelineScrollLeft: $("timelineScroll")?.scrollLeft || 0,
+    }),
+    restoreUiState: (snap) => {
+      const ap = document.querySelector(".asset-panel");
+      if (ap && typeof snap.assetScrollTop === "number") ap.scrollTop = snap.assetScrollTop;
+      if ($("timelineScroll") && typeof snap.timelineScrollLeft === "number") $("timelineScroll").scrollLeft = snap.timelineScrollLeft;
+    },
+    getCardElements: () => [...document.querySelectorAll("#assetGrid .asset-card, #aiStudioContainer .ai-card, .effect-card")],
+    getReturnContainer: () => (activePanel === "ai" ? $("aiStudioContainer") : $("mediaWorkspaceBody")),
+    isBusy: () => Boolean(exportManager?.isExporting || timelineEngine?.dragState),
+  });
+  visibilityManager.init();
 
   exportManager = new ExportManager();
 
@@ -1043,6 +1183,9 @@ window.addEventListener("beforeunload", (event) => {
   assetManager?.revokeAll();
   audioStudio?.destroy();
   previewEngine?.pipeline?.destroy();
+  visibilityManager?.destroy();
+  interactionEffects?.destroy();
+  animationManager?.cancelAll();
   contextMenu?.destroy();
 });
 
