@@ -40,6 +40,16 @@
   font-size: 11px;
 }
 
+.bg-color-picker {
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+
 .preview-quality {
   background: var(--surface-2);
   padding: 4px 8px;
@@ -52,7 +62,7 @@
   display: grid;
   place-items: center;
   padding: 14px;
-  background: #080a0e;
+  background: var(--preview-stage-bg);
 }
 
 .preview-frame {
@@ -61,7 +71,7 @@
   max-width: 720px;
   max-height: 100%;
   aspect-ratio: 16 / 9;
-  background: #040507;
+  background: #000000;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   overflow: hidden;
@@ -70,12 +80,21 @@
 }
 
 .preview-frame video,
-.preview-frame img {
+.preview-frame img,
+.preview-frame canvas {
   position: absolute;
   width: 100%;
   height: 100%;
   object-fit: contain;
   display: none;
+}
+
+.preview-text-box {
+  position: absolute;
+  border: 1.5px dashed var(--accent);
+  cursor: move;
+  touch-action: none;
+  z-index: 4;
 }
 
 .preview-placeholder {
@@ -84,7 +103,7 @@
   justify-content: center;
   flex-direction: column;
   gap: 8px;
-  color: var(--text-muted);
+  color: #9299a9;
   text-align: center;
   padding: 16px;
 }
@@ -98,7 +117,7 @@
 
 .preview-placeholder strong {
   font: 600 13px Manrope, sans-serif;
-  color: var(--text);
+  color: #f4f5f8;
 }
 
 .preview-placeholder span {

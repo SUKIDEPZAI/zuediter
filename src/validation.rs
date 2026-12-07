@@ -1,4 +1,4 @@
-pub const CURRENT_SCHEMA_VERSION: u32 = 2;
+pub const CURRENT_SCHEMA_VERSION: u32 = 3;
 pub const MIN_DURATION: f64 = 0.1;
 pub const MAX_TIME: f64 = 86_400.0;
 pub const MAX_NAME_LEN: usize = 180;
@@ -52,6 +52,14 @@ pub fn safe_speed(value: f64) -> f64 {
         value.clamp(0.25, 4.0)
     } else {
         1.0
+    }
+}
+
+pub fn safe_clamped(value: f64, min: f64, max: f64, fallback: f64) -> f64 {
+    if value.is_finite() {
+        value.clamp(min, max)
+    } else {
+        fallback
     }
 }
 

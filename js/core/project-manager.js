@@ -21,25 +21,40 @@ export class ProjectManager {
     this.autoSaveTimer = null;
     this.isSaving = false;
     this.pendingSave = false;
+    this.hasUnsavedChanges = false;
   }
 
-  createNewProject(name = "Dự án chưa đặt tên") {
-    this.clearAutoSaveTimer();
+  async createNewProject(name = "Dự án chưa đặt tên") {
+    await this.flushAutoSave();
     this.assets.revokeAll();
     const now = new Date().toISOString();
     this.state.core.reset_project(this.generateId(), name, now);
     this.state.selectedClipId = null;
+    this.state.selectedTransitionId = null;
+    this.hasUnsavedChanges = false;
     this.state.emit("project_loaded");
     this.onStatusChange("idle", "Dự án mới");
   }
 
   scheduleAutoSave() {
     this.clearAutoSaveTimer();
+    this.hasUnsavedChanges = true;
     this.onStatusChange("dirty", "Chưa lưu...");
     this.autoSaveTimer = setTimeout(() => {
       this.autoSaveTimer = null;
       this.saveCurrentProject({ silent: true }).catch(() => {});
     }, this.autoSaveDelayMs);
+  }
+
+  async flushAutoSave() {
+    this.clearAutoSaveTimer();
+    if (this.hasUnsavedChanges || this.isSaving) {
+      try {
+        await this.saveCurrentProject({ silent: true });
+      } catch {
+        // Error state already surfaced via onStatusChange
+      }
+    }
   }
 
   clearAutoSaveTimer() {
@@ -63,6 +78,7 @@ export class ProjectManager {
       const projectDoc = JSON.parse(projectJson);
       const blobMap = this.assets.getBlobMap();
       await this.storage.saveProject(projectDoc, projectJson, blobMap);
+      this.hasUnsavedChanges = false;
       this.onStatusChange("saved", "Đã lưu");
       return { ok: true, projectDoc, silent };
     } catch (error) {
@@ -79,7 +95,7 @@ export class ProjectManager {
   }
 
   async openProject(projectId) {
-    this.clearAutoSaveTimer();
+    await this.flushAutoSave();
     const loaded = await this.storage.loadProject(projectId);
     if (!loaded) {
       throw new Error("Không tìm thấy dự án trong bộ nhớ trình duyệt");
@@ -88,6 +104,8 @@ export class ProjectManager {
     const coreAssets = this.state.assets;
     const missingFromBlobs = this.assets.restoreProjectAssets(coreAssets, loaded.mediaBlobs);
     this.state.selectedClipId = null;
+    this.state.selectedTransitionId = null;
+    this.hasUnsavedChanges = false;
     this.state.emit("project_loaded");
     this.onStatusChange("saved", "Đã mở dự án");
     return {
@@ -149,6 +167,7 @@ export class ProjectManager {
 
   async importProjectFile(file) {
     if (!file) throw new Error("Chưa chọn tệp dự án");
+    await this.flushAutoSave();
     const lowerName = (file.name || "").toLowerCase();
 
     if (lowerName.endsWith(".bkproj") || lowerName.endsWith(".zip")) {
@@ -174,6 +193,7 @@ export class ProjectManager {
 
       const missingFromBundle = this.assets.restoreProjectAssets(coreAssets, blobMap);
       this.state.selectedClipId = null;
+      this.state.selectedTransitionId = null;
       this.state.emit("project_loaded");
       await this.saveCurrentProject({ silent: true });
 
@@ -184,12 +204,12 @@ export class ProjectManager {
       };
     }
 
-    // JSON project (including legacy formatVersion: 1)
     const jsonText = await file.text();
     const report = this.state.core.load_project_json(jsonText);
     const coreAssets = this.state.assets;
     const missingIds = this.assets.restoreProjectAssets(coreAssets, new Map());
     this.state.selectedClipId = null;
+    this.state.selectedTransitionId = null;
     this.state.emit("project_loaded");
     this.scheduleAutoSave();
 

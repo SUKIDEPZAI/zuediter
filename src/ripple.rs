@@ -1,8 +1,27 @@
+use serde::Deserialize;
 use std::collections::HashSet;
 
 use crate::project::ProjectState;
 use crate::timeline::{add_clip_to_track, duration};
 use crate::validation::{safe_duration, safe_time, MAX_TIME, MIN_DURATION};
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RippleInsertRequest {
+    pub asset_id: String,
+    pub name: String,
+    pub track_id: String,
+    pub insert_at: f64,
+    pub duration: f64,
+    #[serde(default)]
+    pub color: String,
+    #[serde(default = "default_scope")]
+    pub scope: String,
+}
+
+fn default_scope() -> String {
+    "track".to_string()
+}
 
 fn affected_track_ids(state: &ProjectState, source_track_id: &str, scope: &str) -> HashSet<String> {
     let mut set = HashSet::new();
@@ -114,22 +133,13 @@ pub fn ripple_trim_right(
     true
 }
 
-pub fn ripple_insert(
-    state: &mut ProjectState,
-    asset_id: String,
-    name: String,
-    track_id: String,
-    insert_at: f64,
-    dur: f64,
-    color: String,
-    scope: &str,
-) -> u32 {
-    let tracks_to_shift = affected_track_ids(state, &track_id, scope);
-    if !tracks_to_shift.contains(&track_id) {
+pub fn ripple_insert(state: &mut ProjectState, req: RippleInsertRequest) -> u32 {
+    let tracks_to_shift = affected_track_ids(state, &req.track_id, &req.scope);
+    if !tracks_to_shift.contains(&req.track_id) {
         return 0;
     }
-    let pos = safe_time(insert_at);
-    let clean_dur = safe_duration(dur);
+    let pos = safe_time(req.insert_at);
+    let clean_dur = safe_duration(req.duration);
 
     for clip in &mut state.clips {
         if !clip.locked
@@ -140,5 +150,13 @@ pub fn ripple_insert(
         }
     }
 
-    add_clip_to_track(state, asset_id, name, track_id, pos, clean_dur, color)
+    add_clip_to_track(
+        state,
+        req.asset_id,
+        req.name,
+        req.track_id,
+        pos,
+        clean_dur,
+        req.color,
+    )
 }

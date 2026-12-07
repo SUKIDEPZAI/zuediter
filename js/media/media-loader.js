@@ -54,16 +54,27 @@ export function validateMediaFile(file) {
   };
 }
 
-export function probeMediaMetadata(url, kind, { documentRef = globalThis.document, timeoutMs = 8000 } = {}) {
+export function probeMediaMetadata(url, kind, { documentRef = globalThis.document, timeoutMs = 15000 } = {}) {
   if (!url || !documentRef) {
-    return Promise.resolve({ duration: kind === "image" ? 5 : 5, width: null, height: null, hasAudio: null });
+    return Promise.resolve({
+      duration: null,
+      defaultClipDuration: kind === "image" ? 5 : null,
+      width: null,
+      height: null,
+      hasAudio: kind === "audio" ? true : null,
+      status: kind === "image" ? "ready" : "unknown",
+      error: null,
+    });
   }
 
   if (kind === "image") {
     return new Promise((resolve) => {
       const img = documentRef.createElement("img");
       let settled = false;
-      const timer = setTimeout(() => finish({ duration: 5, width: null, height: null, hasAudio: false }), timeoutMs);
+      const timer = setTimeout(
+        () => finish({ duration: null, defaultClipDuration: 5, width: null, height: null, hasAudio: false, status: "timeout", error: "Hết thời gian đọc ảnh" }),
+        timeoutMs
+      );
       const finish = (meta) => {
         if (settled) return;
         settled = true;
@@ -73,13 +84,26 @@ export function probeMediaMetadata(url, kind, { documentRef = globalThis.documen
         img.removeAttribute("src");
         resolve(meta);
       };
-      img.onload = () => finish({
-        duration: 5,
-        width: img.naturalWidth || null,
-        height: img.naturalHeight || null,
-        hasAudio: false,
-      });
-      img.onerror = () => finish({ duration: 5, width: null, height: null, hasAudio: false });
+      img.onload = () =>
+        finish({
+          duration: null,
+          defaultClipDuration: 5,
+          width: img.naturalWidth || null,
+          height: img.naturalHeight || null,
+          hasAudio: false,
+          status: "ready",
+          error: null,
+        });
+      img.onerror = () =>
+        finish({
+          duration: null,
+          defaultClipDuration: 5,
+          width: null,
+          height: null,
+          hasAudio: false,
+          status: "error",
+          error: "Không đọc được tệp hình ảnh",
+        });
       img.src = url;
     });
   }
@@ -88,7 +112,18 @@ export function probeMediaMetadata(url, kind, { documentRef = globalThis.documen
     const el = documentRef.createElement(kind === "audio" ? "audio" : "video");
     el.preload = "metadata";
     let settled = false;
-    const timer = setTimeout(() => finish({ duration: 5, width: null, height: null, hasAudio: kind === "audio" }), timeoutMs);
+    const timer = setTimeout(
+      () =>
+        finish({
+          duration: null,
+          width: null,
+          height: null,
+          hasAudio: kind === "audio",
+          status: "timeout",
+          error: "Hết thời gian đọc metadata (có thể thử lại)",
+        }),
+      timeoutMs
+    );
     const finish = (meta) => {
       if (settled) return;
       settled = true;
@@ -100,12 +135,27 @@ export function probeMediaMetadata(url, kind, { documentRef = globalThis.documen
       resolve(meta);
     };
     el.onloadedmetadata = () => {
-      const duration = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 5;
+      const duration = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : null;
       const width = kind === "video" && el.videoWidth > 0 ? el.videoWidth : null;
       const height = kind === "video" && el.videoHeight > 0 ? el.videoHeight : null;
-      finish({ duration, width, height, hasAudio: kind === "audio" ? true : null });
+      finish({
+        duration,
+        width,
+        height,
+        hasAudio: kind === "audio" ? true : null,
+        status: duration !== null ? "ready" : "error",
+        error: duration !== null ? null : "Không xác định được thời lượng media",
+      });
     };
-    el.onerror = () => finish({ duration: 5, width: null, height: null, hasAudio: kind === "audio" });
+    el.onerror = () =>
+      finish({
+        duration: null,
+        width: null,
+        height: null,
+        hasAudio: kind === "audio",
+        status: "error",
+        error: "Không giải mã được metadata của tệp media",
+      });
     el.src = url;
   });
 }

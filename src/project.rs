@@ -2,8 +2,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 use crate::history::HistorySummary;
+use crate::keyframe::Keyframe;
 use crate::validation::{
-    default_track_height, normalize_media_type, normalize_track_type, safe_dimension,
+    default_track_height, normalize_media_type, normalize_track_type, safe_clamped, safe_dimension,
     safe_duration, safe_fps, safe_non_empty_name, safe_opacity, safe_optional_duration, safe_speed,
     safe_time, safe_track_height, safe_volume, CURRENT_SCHEMA_VERSION, MAX_TIME,
 };
@@ -39,6 +40,8 @@ pub struct AssetMetadata {
     pub height: Option<u32>,
     #[serde(default)]
     pub has_audio: Option<bool>,
+    #[serde(default)]
+    pub status: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -97,6 +100,232 @@ fn default_marker_color() -> String {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipTransform {
+    #[serde(default)]
+    pub x: f64,
+    #[serde(default)]
+    pub y: f64,
+    #[serde(default = "default_one")]
+    pub scale_x: f64,
+    #[serde(default = "default_one")]
+    pub scale_y: f64,
+    #[serde(default)]
+    pub rotation: f64,
+    #[serde(default = "default_half")]
+    pub anchor_x: f64,
+    #[serde(default = "default_half")]
+    pub anchor_y: f64,
+}
+
+impl Default for ClipTransform {
+    fn default() -> Self {
+        Self {
+            x: 0.0,
+            y: 0.0,
+            scale_x: 1.0,
+            scale_y: 1.0,
+            rotation: 0.0,
+            anchor_x: 0.5,
+            anchor_y: 0.5,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TextStyle {
+    #[serde(default = "default_text_content")]
+    pub content: String,
+    #[serde(default = "default_font_family")]
+    pub font_family: String,
+    #[serde(default = "default_font_size")]
+    pub font_size: f64,
+    #[serde(default = "default_font_weight")]
+    pub font_weight: u32,
+    #[serde(default)]
+    pub italic: bool,
+    #[serde(default = "default_white")]
+    pub color: String,
+    #[serde(default = "default_center")]
+    pub align: String,
+    #[serde(default = "default_line_height")]
+    pub line_height: f64,
+    #[serde(default)]
+    pub letter_spacing: f64,
+    #[serde(default = "default_none_str")]
+    pub text_transform: String,
+    #[serde(default = "default_black")]
+    pub stroke_color: String,
+    #[serde(default)]
+    pub stroke_width: f64,
+    #[serde(default = "default_black")]
+    pub shadow_color: String,
+    #[serde(default)]
+    pub shadow_blur: f64,
+    #[serde(default = "default_black")]
+    pub bg_color: String,
+    #[serde(default)]
+    pub bg_opacity: f64,
+    #[serde(default = "default_padding")]
+    pub padding: f64,
+    #[serde(default = "default_radius")]
+    pub border_radius: f64,
+    #[serde(default)]
+    pub glow_blur: f64,
+}
+
+impl Default for TextStyle {
+    fn default() -> Self {
+        Self {
+            content: "Văn bản mới".to_string(),
+            font_family: "DM Sans, sans-serif".to_string(),
+            font_size: 48.0,
+            font_weight: 700,
+            italic: false,
+            color: "#ffffff".to_string(),
+            align: "center".to_string(),
+            line_height: 1.25,
+            letter_spacing: 0.0,
+            text_transform: "none".to_string(),
+            stroke_color: "#000000".to_string(),
+            stroke_width: 0.0,
+            shadow_color: "#000000".to_string(),
+            shadow_blur: 0.0,
+            bg_color: "#000000".to_string(),
+            bg_opacity: 0.0,
+            padding: 12.0,
+            border_radius: 8.0,
+            glow_blur: 0.0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ColorAdjustment {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub exposure: f64,
+    #[serde(default)]
+    pub brightness: f64,
+    #[serde(default)]
+    pub contrast: f64,
+    #[serde(default)]
+    pub saturation: f64,
+    #[serde(default)]
+    pub vibrance: f64,
+    #[serde(default)]
+    pub temperature: f64,
+    #[serde(default)]
+    pub tint: f64,
+    #[serde(default)]
+    pub highlights: f64,
+    #[serde(default)]
+    pub shadows: f64,
+    #[serde(default)]
+    pub whites: f64,
+    #[serde(default)]
+    pub blacks: f64,
+    #[serde(default)]
+    pub hue: f64,
+    #[serde(default = "default_filter_preset")]
+    pub filter_preset: String,
+    #[serde(default = "default_one")]
+    pub filter_intensity: f64,
+}
+
+impl Default for ColorAdjustment {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            exposure: 0.0,
+            brightness: 0.0,
+            contrast: 0.0,
+            saturation: 0.0,
+            vibrance: 0.0,
+            temperature: 0.0,
+            tint: 0.0,
+            highlights: 0.0,
+            shadows: 0.0,
+            whites: 0.0,
+            blacks: 0.0,
+            hue: 0.0,
+            filter_preset: "original".to_string(),
+            filter_intensity: 1.0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct EffectItem {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub effect_type: String,
+    pub name: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default = "default_half")]
+    pub intensity: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioSettings {
+    #[serde(default = "default_one")]
+    pub gain: f64,
+    #[serde(default)]
+    pub pan: f64,
+    #[serde(default)]
+    pub fade_in: f64,
+    #[serde(default)]
+    pub fade_out: f64,
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default)]
+    pub eq_low: f64,
+    #[serde(default)]
+    pub eq_mid: f64,
+    #[serde(default)]
+    pub eq_high: f64,
+    #[serde(default)]
+    pub compressor: bool,
+}
+
+impl Default for AudioSettings {
+    fn default() -> Self {
+        Self {
+            gain: 1.0,
+            pan: 0.0,
+            fade_in: 0.0,
+            fade_out: 0.0,
+            muted: false,
+            eq_low: 0.0,
+            eq_mid: 0.0,
+            eq_high: 0.0,
+            compressor: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Transition {
+    pub id: String,
+    pub from_clip_id: u32,
+    pub to_clip_id: u32,
+    #[serde(rename = "type")]
+    pub transition_type: String,
+    pub duration: f64,
+    #[serde(default = "default_direction")]
+    pub direction: String,
+    #[serde(default = "default_one")]
+    pub intensity: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Clip {
     pub id: u32,
     pub asset_id: String,
@@ -126,6 +355,18 @@ pub struct Clip {
     pub opacity: f64,
     #[serde(default = "default_color")]
     pub color: String,
+    #[serde(default)]
+    pub transform: ClipTransform,
+    #[serde(default)]
+    pub text_style: Option<TextStyle>,
+    #[serde(default)]
+    pub color_adjustment: ColorAdjustment,
+    #[serde(default)]
+    pub effects: Vec<EffectItem>,
+    #[serde(default)]
+    pub audio_settings: AudioSettings,
+    #[serde(default)]
+    pub keyframes: Vec<Keyframe>,
 }
 
 fn default_track_id_placeholder() -> String {
@@ -140,8 +381,50 @@ fn default_true() -> bool {
 fn default_one() -> f64 {
     1.0
 }
+fn default_half() -> f64 {
+    0.5
+}
 fn default_color() -> String {
     "video".to_string()
+}
+fn default_text_content() -> String {
+    "Văn bản mới".to_string()
+}
+fn default_font_family() -> String {
+    "DM Sans, sans-serif".to_string()
+}
+fn default_font_size() -> f64 {
+    48.0
+}
+fn default_font_weight() -> u32 {
+    700
+}
+fn default_white() -> String {
+    "#ffffff".to_string()
+}
+fn default_black() -> String {
+    "#000000".to_string()
+}
+fn default_center() -> String {
+    "center".to_string()
+}
+fn default_line_height() -> f64 {
+    1.25
+}
+fn default_none_str() -> String {
+    "none".to_string()
+}
+fn default_padding() -> f64 {
+    12.0
+}
+fn default_radius() -> f64 {
+    8.0
+}
+fn default_filter_preset() -> String {
+    "original".to_string()
+}
+fn default_direction() -> String {
+    "left".to_string()
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -181,6 +464,8 @@ pub struct ProjectDocument {
     pub tracks: Vec<TrackWithClips>,
     #[serde(default)]
     pub markers: Vec<Marker>,
+    #[serde(default)]
+    pub transitions: Vec<Transition>,
     pub history: HistorySummary,
 }
 
@@ -244,6 +529,7 @@ pub struct ProjectState {
     pub tracks: Vec<Track>,
     pub clips: Vec<Clip>,
     pub markers: Vec<Marker>,
+    pub transitions: Vec<Transition>,
     pub next_id: u32,
     pub next_track_num: u32,
     pub playhead: f64,
@@ -273,6 +559,7 @@ impl ProjectState {
             tracks: default_tracks(),
             clips: Vec::new(),
             markers: Vec::new(),
+            transitions: Vec::new(),
             next_id: 1,
             next_track_num: 4,
             playhead: 0.0,
@@ -363,6 +650,7 @@ impl ProjectState {
             assets: self.assets.clone(),
             tracks,
             markers: self.markers.clone(),
+            transitions: self.transitions.clone(),
             history,
         }
     }
@@ -373,8 +661,8 @@ impl ProjectState {
 
         if raw.get("schemaVersion").is_some() {
             let doc: ProjectDocument = serde_json::from_value(raw)
-                .map_err(|e| format!("Cấu trúc project v2 không hợp lệ: {e}"))?;
-            Self::from_v2_document(doc)
+                .map_err(|e| format!("Cấu trúc project v2/v3 không hợp lệ: {e}"))?;
+            Self::from_modern_document(doc)
         } else if let Some(ver) = raw.get("formatVersion").and_then(|v| v.as_u64()) {
             if ver != 1 {
                 return Err(format!("Phiên bản formatVersion {ver} chưa được hỗ trợ"));
@@ -390,7 +678,7 @@ impl ProjectState {
         }
     }
 
-    fn from_v2_document(doc: ProjectDocument) -> Result<(Self, ProjectLoadReport), String> {
+    fn from_modern_document(doc: ProjectDocument) -> Result<(Self, ProjectLoadReport), String> {
         if doc.schema_version > CURRENT_SCHEMA_VERSION {
             return Err(format!(
                 "Phiên bản schemaVersion {} mới hơn phiên bản hiện tại ({CURRENT_SCHEMA_VERSION})",
@@ -471,6 +759,12 @@ impl ProjectState {
                 clip.source_end = Some(clip.source_start + clip.duration * clip.speed);
                 clip.volume = safe_volume(clip.volume);
                 clip.opacity = safe_opacity(clip.opacity);
+                clip.audio_settings.gain = safe_clamped(clip.audio_settings.gain, 0.0, 2.0, 1.0);
+                clip.audio_settings.pan = safe_clamped(clip.audio_settings.pan, -1.0, 1.0, 0.0);
+                clip.audio_settings.fade_in =
+                    safe_clamped(clip.audio_settings.fade_in, 0.0, clip.duration, 0.0);
+                clip.audio_settings.fade_out =
+                    safe_clamped(clip.audio_settings.fade_out, 0.0, clip.duration, 0.0);
                 if clip.id == 0 || !seen_clip_ids.insert(clip.id) {
                     max_id = max_id.saturating_add(1);
                     clip.id = max_id;
@@ -491,6 +785,24 @@ impl ProjectState {
                 time: safe_time(m.time),
                 label: safe_non_empty_name(&m.label, "Marker"),
                 color: safe_non_empty_name(&m.color, "#57c8dc"),
+            });
+        }
+
+        for tr in doc.transitions {
+            if tr.id.trim().is_empty()
+                || !seen_clip_ids.contains(&tr.from_clip_id)
+                || !seen_clip_ids.contains(&tr.to_clip_id)
+            {
+                continue;
+            }
+            state.transitions.push(Transition {
+                id: tr.id,
+                from_clip_id: tr.from_clip_id,
+                to_clip_id: tr.to_clip_id,
+                transition_type: safe_non_empty_name(&tr.transition_type, "fade"),
+                duration: safe_clamped(tr.duration, 0.1, 5.0, 0.5),
+                direction: safe_non_empty_name(&tr.direction, "left"),
+                intensity: safe_clamped(tr.intensity, 0.0, 1.0, 1.0),
             });
         }
 
@@ -582,6 +894,12 @@ impl ProjectState {
                 } else {
                     c.color
                 },
+                transform: ClipTransform::default(),
+                text_style: None,
+                color_adjustment: ColorAdjustment::default(),
+                effects: Vec::new(),
+                audio_settings: AudioSettings::default(),
+                keyframes: Vec::new(),
             });
         }
         state.next_id = max_id.saturating_add(1).max(1);
@@ -602,6 +920,7 @@ impl ProjectState {
         let mut seen = HashSet::new();
         for clip in &self.clips {
             if !clip.asset_id.is_empty()
+                && !clip.asset_id.starts_with("virtual-")
                 && !known.contains(clip.asset_id.as_str())
                 && seen.insert(clip.asset_id.clone())
             {

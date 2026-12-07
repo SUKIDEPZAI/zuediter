@@ -65,6 +65,7 @@ impl<T: Clone + PartialEq> HistoryStack<T> {
     }
 
     pub fn undo(&mut self, current: T) -> Option<T> {
+        self.pending_before = None;
         let prev = self.undo_stack.pop()?;
         if self.redo_stack.len() >= self.max_entries {
             self.redo_stack.remove(0);
@@ -74,6 +75,7 @@ impl<T: Clone + PartialEq> HistoryStack<T> {
     }
 
     pub fn redo(&mut self, current: T) -> Option<T> {
+        self.pending_before = None;
         let next = self.redo_stack.pop()?;
         if self.undo_stack.len() >= self.max_entries {
             self.undo_stack.remove(0);

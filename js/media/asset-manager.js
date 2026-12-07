@@ -12,6 +12,8 @@ export class AssetManager {
     this.generateId = generateId;
     this.probeFn = probeFn;
     this.assets = new Map();
+    // Session blob vault keeps binary references across in-session Undo/Redo
+    this.sessionBlobs = new Map();
   }
 
   list() {
@@ -49,6 +51,8 @@ export class AssetManager {
 
     const id = this.generateId();
     const url = this.createObjectURL(file);
+    this.sessionBlobs.set(id, file);
+
     const record = {
       id,
       name: file.name,
@@ -56,10 +60,13 @@ export class AssetManager {
       mimeType: check.mimeType,
       size: check.size,
       metadata: {
-        duration: check.kind === "image" ? 5 : null,
+        duration: null,
+        defaultClipDuration: check.kind === "image" ? 5 : null,
         width: null,
         height: null,
         hasAudio: check.kind === "audio" ? true : null,
+        status: "loading",
+        error: null,
       },
       blob: file,
       url,
@@ -71,9 +78,20 @@ export class AssetManager {
     try {
       const probed = await this.probeFn(url, check.kind);
       record.metadata = { ...record.metadata, ...probed };
-    } catch {
-      record.metadata.duration = record.metadata.duration || 5;
+    } catch (err) {
+      record.metadata.status = "error";
+      record.metadata.error = err?.message || "Lỗi đọc metadata";
     }
+    return record;
+  }
+
+  async retryProbe(assetId) {
+    const record = this.assets.get(assetId);
+    if (!record || record.missing || !record.url) return null;
+    record.metadata.status = "loading";
+    record.metadata.error = null;
+    const probed = await this.probeFn(record.url, record.type);
+    record.metadata = { ...record.metadata, ...probed };
     return record;
   }
 
@@ -84,6 +102,7 @@ export class AssetManager {
     for (const rec of assetRecords) {
       const blob = blobMap.get(rec.id) || null;
       if (blob) {
+        this.sessionBlobs.set(rec.id, blob);
         const url = this.createObjectURL(blob);
         this.assets.set(rec.id, {
           id: rec.id,
@@ -91,7 +110,7 @@ export class AssetManager {
           type: rec.type || "video",
           mimeType: rec.mimeType || blob.type || "",
           size: rec.size || blob.size || 0,
-          metadata: rec.metadata || { duration: 5 },
+          metadata: rec.metadata || { duration: null, status: "ready" },
           blob,
           url,
           missing: false,
@@ -105,7 +124,7 @@ export class AssetManager {
           type: rec.type || "video",
           mimeType: rec.mimeType || "",
           size: rec.size || 0,
-          metadata: rec.metadata || { duration: 5 },
+          metadata: rec.metadata || { duration: null, status: "missing" },
           blob: null,
           url: null,
           missing: true,
@@ -114,6 +133,58 @@ export class AssetManager {
       }
     }
     return missingIds;
+  }
+
+  // Synchronize AssetManager with Rust Core's asset list after Undo/Redo
+  syncWithCoreAssets(coreAssets = []) {
+    const coreIds = new Set(coreAssets.map((a) => a.id));
+
+    // Revoke URLs for assets no longer in Core (e.g. Undo import)
+    for (const [id, asset] of this.assets.entries()) {
+      if (!coreIds.has(id)) {
+        if (asset.url) this.revokeObjectURL(asset.url);
+        this.assets.delete(id);
+      }
+    }
+
+    // Restore assets present in Core (e.g. Undo delete or Redo import)
+    for (const rec of coreAssets) {
+      const existing = this.assets.get(rec.id);
+      if (existing) {
+        existing.name = rec.name;
+        existing.metadata = { ...existing.metadata, ...(rec.metadata || {}) };
+        continue;
+      }
+      const blob = this.sessionBlobs.get(rec.id) || null;
+      if (blob) {
+        const url = this.createObjectURL(blob);
+        this.assets.set(rec.id, {
+          id: rec.id,
+          name: rec.name,
+          type: rec.type || "video",
+          mimeType: rec.mimeType || blob.type || "",
+          size: rec.size || blob.size || 0,
+          metadata: rec.metadata || { duration: null, status: "ready" },
+          blob,
+          url,
+          missing: false,
+          createdAt: Date.now(),
+        });
+      } else {
+        this.assets.set(rec.id, {
+          id: rec.id,
+          name: rec.name,
+          type: rec.type || "video",
+          mimeType: rec.mimeType || "",
+          size: rec.size || 0,
+          metadata: rec.metadata || { duration: null, status: "missing" },
+          blob: null,
+          url: null,
+          missing: true,
+          createdAt: Date.now(),
+        });
+      }
+    }
   }
 
   async relinkAsset(assetId, file) {
@@ -132,17 +203,28 @@ export class AssetManager {
       this.revokeObjectURL(existing.url);
     }
     const url = this.createObjectURL(file);
+    this.sessionBlobs.set(assetId, file);
     existing.blob = file;
     existing.url = url;
     existing.mimeType = check.mimeType;
     existing.size = check.size;
     existing.name = file.name;
     existing.missing = false;
+    existing.metadata = {
+      duration: null,
+      defaultClipDuration: check.kind === "image" ? 5 : null,
+      width: null,
+      height: null,
+      hasAudio: check.kind === "audio" ? true : null,
+      status: "loading",
+      error: null,
+    };
     try {
       const probed = await this.probeFn(url, check.kind);
       existing.metadata = { ...existing.metadata, ...probed };
-    } catch {
-      existing.metadata.duration = existing.metadata.duration || 5;
+    } catch (err) {
+      existing.metadata.status = "error";
+      existing.metadata.error = err?.message || "Lỗi đọc metadata";
     }
     return existing;
   }
@@ -175,16 +257,20 @@ export class AssetManager {
         width: asset.metadata?.width ?? null,
         height: asset.metadata?.height ?? null,
         hasAudio: asset.metadata?.hasAudio ?? null,
+        status: asset.metadata?.status ?? null,
       },
     };
   }
 
-  revokeAll() {
+  revokeAll({ clearSessionVault = true } = {}) {
     for (const asset of this.assets.values()) {
       if (asset.url) {
         this.revokeObjectURL(asset.url);
       }
     }
     this.assets.clear();
+    if (clearSessionVault) {
+      this.sessionBlobs.clear();
+    }
   }
 }

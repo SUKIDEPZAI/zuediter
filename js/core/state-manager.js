@@ -2,11 +2,17 @@ export class StateManager {
   constructor(core) {
     this.core = core;
     this.selectedClipId = null;
+    this.selectedTransitionId = null;
     this.snapEnabled = true;
     this.snapThresholdPx = 10;
-    this.rippleScope = "track"; // "track" | "linked" | "all"
+    this.rippleScope = "track";
     this.autoScrollEnabled = true;
     this.listeners = new Set();
+    this._cache = {};
+  }
+
+  invalidateCache() {
+    this._cache = {};
   }
 
   subscribe(listener) {
@@ -15,25 +21,60 @@ export class StateManager {
   }
 
   emit(reason = "edit") {
+    if (reason !== "playhead" && reason !== "selection") {
+      this.invalidateCache();
+    }
     for (const listener of this.listeners) {
       listener(reason, this);
     }
   }
 
   get clips() {
-    return this.core ? this.core.clips_json() : [];
+    if (!this.core) return [];
+    if (!this._cache.clips) this._cache.clips = this.core.clips_json();
+    return this._cache.clips;
   }
 
   get tracks() {
-    return this.core ? this.core.tracks_json() : [];
+    if (!this.core) return [];
+    if (!this._cache.tracks) this._cache.tracks = this.core.tracks_json();
+    return this._cache.tracks;
   }
 
   get assets() {
-    return this.core ? this.core.assets_json() : [];
+    if (!this.core) return [];
+    if (!this._cache.assets) this._cache.assets = this.core.assets_json();
+    return this._cache.assets;
   }
 
   get markers() {
-    return this.core ? this.core.markers_json() : [];
+    if (!this.core) return [];
+    if (!this._cache.markers) this._cache.markers = this.core.markers_json();
+    return this._cache.markers;
+  }
+
+  get transitions() {
+    if (!this.core) return [];
+    if (!this._cache.transitions) this._cache.transitions = this.core.transitions_json?.() || [];
+    return this._cache.transitions;
+  }
+
+  get settings() {
+    if (!this.core) return { width: 1920, height: 1080, fps: 30, background: "#000000" };
+    if (!this._cache.settings) {
+      this._cache.settings = this.core.project_settings_json?.() || {
+        width: 1920,
+        height: 1080,
+        fps: 30,
+        background: "#000000",
+      };
+    }
+    return this._cache.settings;
+  }
+
+  get projectName() {
+    if (!this.core) return "Dự án chưa đặt tên";
+    return this.core.project_name?.() || "Dự án chưa đặt tên";
   }
 
   get playhead() {
@@ -55,10 +96,23 @@ export class StateManager {
     return this.clips.find((c) => c.id === this.selectedClipId) || null;
   }
 
+  get selectedTransition() {
+    if (this.selectedTransitionId === null) return null;
+    return this.transitions.find((t) => t.id === this.selectedTransitionId) || null;
+  }
+
   selectClip(id) {
     const nextId = id ?? null;
-    if (this.selectedClipId === nextId) return;
+    if (this.selectedClipId === nextId && this.selectedTransitionId === null) return;
     this.selectedClipId = nextId;
+    this.selectedTransitionId = null;
+    this.emit("selection");
+  }
+
+  selectTransition(id) {
+    const nextId = id ?? null;
+    this.selectedTransitionId = nextId;
+    if (nextId !== null) this.selectedClipId = null;
     this.emit("selection");
   }
 
@@ -78,16 +132,18 @@ export class StateManager {
     this.emit("edit");
   }
 
-  unregisterAsset(assetId) {
-    const ok = this.core.unregister_asset(assetId);
+  unregisterAsset(assetId, force = false) {
+    const ok = this.core.unregister_asset(assetId, force);
     if (ok) {
+      if (this.selectedClipId !== null && !this.clips.some((c) => c.id === this.selectedClipId)) {
+        this.selectedClipId = null;
+      }
       this.touch();
       this.emit("edit");
     }
     return ok;
   }
 
-  // Dynamic Track operations
   addTrack(trackType, name = "") {
     const id = this.core.add_track(trackType, name);
     if (id) {
@@ -100,6 +156,7 @@ export class StateManager {
   removeTrack(trackId) {
     const ok = this.core.remove_track(trackId);
     if (ok) {
+      this.invalidateCache();
       if (this.selectedClipId !== null && !this.clips.some((c) => c.id === this.selectedClipId)) {
         this.selectedClipId = null;
       }
@@ -175,13 +232,13 @@ export class StateManager {
   setTrackHeight(trackId, height) {
     const ok = this.core.set_track_height(trackId, Math.round(height));
     if (ok) {
-      this.emit("layout");
+      this.touch();
+      this.emit("edit");
     }
     return ok;
   }
 
-  // Clip operations
-  addClip(assetId, name, kind, durationVal, color) {
+  addClip(assetId, name, kind, durationVal, color = "") {
     const id = this.core.add_clip(assetId, name, kind, durationVal, color);
     if (id) {
       this.selectedClipId = id;
@@ -191,7 +248,7 @@ export class StateManager {
     return id;
   }
 
-  addClipToTrack(assetId, name, trackId, start, durationVal, color) {
+  addClipToTrack(assetId, name, trackId, start, durationVal, color = "") {
     const id = this.core.add_clip_to_track(assetId, name, trackId, start, durationVal, color);
     if (id) {
       this.selectedClipId = id;
@@ -213,36 +270,48 @@ export class StateManager {
 
   moveClip(id, start, { emitChange = true } = {}) {
     const ok = this.core.move_clip(id, start);
-    if (ok && emitChange) {
-      this.touch();
-      this.emit("edit");
+    if (ok) {
+      this._cache.clips = null;
+      if (emitChange) {
+        this.touch();
+        this.emit("edit");
+      }
     }
     return ok;
   }
 
   moveClipToTrack(id, trackId, start, { emitChange = true } = {}) {
     const ok = this.core.move_clip_to_track(id, trackId, start);
-    if (ok && emitChange) {
-      this.touch();
-      this.emit("edit");
+    if (ok) {
+      this._cache.clips = null;
+      if (emitChange) {
+        this.touch();
+        this.emit("edit");
+      }
     }
     return ok;
   }
 
   trimLeft(id, newStart, { emitChange = true } = {}) {
     const ok = this.core.trim_left(id, newStart);
-    if (ok && emitChange) {
-      this.touch();
-      this.emit("edit");
+    if (ok) {
+      this._cache.clips = null;
+      if (emitChange) {
+        this.touch();
+        this.emit("edit");
+      }
     }
     return ok;
   }
 
   trimRight(id, newDuration, { emitChange = true } = {}) {
     const ok = this.core.trim_right(id, newDuration);
-    if (ok && emitChange) {
-      this.touch();
-      this.emit("edit");
+    if (ok) {
+      this._cache.clips = null;
+      if (emitChange) {
+        this.touch();
+        this.emit("edit");
+      }
     }
     return ok;
   }
@@ -284,7 +353,39 @@ export class StateManager {
     return ok;
   }
 
-  // Ripple Editing
+  patchClip(id, patchObj, { emitChange = true } = {}) {
+    const ok = this.core.patch_clip_json(id, JSON.stringify(patchObj));
+    if (ok) {
+      this._cache.clips = null;
+      if (emitChange) {
+        this.touch();
+        this.emit("edit");
+      }
+    }
+    return ok;
+  }
+
+  addTransition(transitionObj) {
+    const id = this.core.add_transition_json(JSON.stringify(transitionObj));
+    if (id) {
+      this.selectedTransitionId = id;
+      this.selectedClipId = null;
+      this.touch();
+      this.emit("edit");
+    }
+    return id;
+  }
+
+  removeTransition(id) {
+    const ok = this.core.remove_transition(id);
+    if (ok) {
+      if (this.selectedTransitionId === id) this.selectedTransitionId = null;
+      this.touch();
+      this.emit("edit");
+    }
+    return ok;
+  }
+
   rippleDelete(clipId, scope = this.rippleScope) {
     const ok = this.core.ripple_delete(clipId, scope);
     if (ok) {
@@ -297,15 +398,20 @@ export class StateManager {
 
   rippleTrimRight(clipId, newDuration, scope = this.rippleScope, { emitChange = true } = {}) {
     const ok = this.core.ripple_trim_right(clipId, newDuration, scope);
-    if (ok && emitChange) {
-      this.touch();
-      this.emit("edit");
+    if (ok) {
+      this._cache.clips = null;
+      if (emitChange) {
+        this.touch();
+        this.emit("edit");
+      }
     }
     return ok;
   }
 
-  rippleInsert(assetId, name, trackId, insertAt, durationVal, color, scope = this.rippleScope) {
-    const id = this.core.ripple_insert(assetId, name, trackId, insertAt, durationVal, color, scope);
+  rippleInsert(assetId, name, trackId, insertAt, durationVal, color = "", scope = this.rippleScope) {
+    const id = this.core.ripple_insert_json(
+      JSON.stringify({ assetId, name, trackId, insertAt, duration: durationVal, color, scope })
+    );
     if (id) {
       this.selectedClipId = id;
       this.touch();
@@ -314,7 +420,6 @@ export class StateManager {
     return id;
   }
 
-  // Snap
   computeSnap(excludeClipId, targetTime, clipDuration, zoom, mode = "move") {
     if (!this.snapEnabled || !this.core) {
       return { snapped: false, snappedTime: Math.max(0, targetTime), guideTime: null, edge: "none" };
@@ -323,7 +428,6 @@ export class StateManager {
     return this.core.compute_snap_json(excludeClipId, targetTime, clipDuration, thresholdSec, mode);
   }
 
-  // Markers
   addMarker(time, label = "Marker", color = "#57c8dc") {
     const id = this.core.add_marker(time, label, color);
     if (id) {
@@ -373,9 +477,18 @@ export class StateManager {
     return committed;
   }
 
+  cancelTransaction() {
+    const canceled = this.core.cancel_transaction();
+    if (canceled) {
+      this.emit("history");
+    }
+    return canceled;
+  }
+
   undo() {
     const ok = this.core.undo();
     if (ok) {
+      this.invalidateCache();
       if (this.selectedClipId !== null && !this.clips.some((c) => c.id === this.selectedClipId)) {
         this.selectedClipId = null;
       }
@@ -388,6 +501,7 @@ export class StateManager {
   redo() {
     const ok = this.core.redo();
     if (ok) {
+      this.invalidateCache();
       if (this.selectedClipId !== null && !this.clips.some((c) => c.id === this.selectedClipId)) {
         this.selectedClipId = null;
       }

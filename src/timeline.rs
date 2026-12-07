@@ -1,8 +1,12 @@
-use crate::project::{AssetRecord, Clip, Marker, ProjectState, Track};
+use crate::keyframe::Keyframe;
+use crate::project::{
+    AssetRecord, AudioSettings, Clip, ClipTransform, ColorAdjustment, EffectItem, Marker,
+    ProjectState, TextStyle, Track, Transition,
+};
 use crate::validation::{
     default_track_height, is_media_compatible_with_track, normalize_media_type,
-    normalize_track_type, safe_duration, safe_non_empty_name, safe_optional_duration, safe_time,
-    safe_track_height, MAX_TIME, MIN_DURATION,
+    normalize_track_type, safe_clamped, safe_duration, safe_non_empty_name, safe_opacity,
+    safe_optional_duration, safe_speed, safe_time, safe_track_height, MAX_TIME, MIN_DURATION,
 };
 
 pub fn duration(state: &ProjectState) -> f64 {
@@ -29,10 +33,38 @@ pub fn register_asset(state: &mut ProjectState, mut asset: AssetRecord) -> Resul
     Ok(())
 }
 
+pub fn asset_reference_count(state: &ProjectState, asset_id: &str) -> usize {
+    state
+        .clips
+        .iter()
+        .filter(|c| c.asset_id == asset_id)
+        .count()
+}
+
 pub fn unregister_asset(state: &mut ProjectState, asset_id: &str) -> bool {
+    if asset_reference_count(state, asset_id) > 0 {
+        return false;
+    }
     let before = state.assets.len();
     state.assets.retain(|a| a.id != asset_id);
     state.assets.len() != before
+}
+
+pub fn unregister_asset_and_clips(state: &mut ProjectState, asset_id: &str) -> bool {
+    let removed_clip_ids: Vec<u32> = state
+        .clips
+        .iter()
+        .filter(|c| c.asset_id == asset_id)
+        .map(|c| c.id)
+        .collect();
+    state.clips.retain(|c| c.asset_id != asset_id);
+    state.transitions.retain(|t| {
+        !removed_clip_ids.contains(&t.from_clip_id) && !removed_clip_ids.contains(&t.to_clip_id)
+    });
+    let before = state.assets.len();
+    state.assets.retain(|a| a.id != asset_id);
+    state.playhead = state.playhead.min(duration(state));
+    state.assets.len() != before || !removed_clip_ids.is_empty()
 }
 
 pub fn add_track(state: &mut ProjectState, track_type: &str, name: &str) -> String {
@@ -78,12 +110,25 @@ pub fn remove_track(state: &mut ProjectState, track_id: &str) -> bool {
     if state.tracks.len() <= 1 {
         return false;
     }
-    let before = state.tracks.len();
-    state.tracks.retain(|t| t.id != track_id);
-    if state.tracks.len() == before {
+    let Some(track) = state.tracks.iter().find(|t| t.id == track_id) else {
+        return false;
+    };
+    if track.locked {
         return false;
     }
+
+    let removed_clip_ids: Vec<u32> = state
+        .clips
+        .iter()
+        .filter(|c| c.track_id == track_id)
+        .map(|c| c.id)
+        .collect();
+
+    state.tracks.retain(|t| t.id != track_id);
     state.clips.retain(|c| c.track_id != track_id);
+    state.transitions.retain(|t| {
+        !removed_clip_ids.contains(&t.from_clip_id) && !removed_clip_ids.contains(&t.to_clip_id)
+    });
     state.normalize_track_orders();
     state.playhead = state.playhead.min(duration(state));
     true
@@ -140,6 +185,9 @@ pub fn rename_track(state: &mut ProjectState, track_id: &str, name: &str) -> boo
     let Some(track) = state.tracks.iter_mut().find(|t| t.id == track_id) else {
         return false;
     };
+    if track.locked {
+        return false;
+    }
     let trimmed = name.trim();
     if trimmed.is_empty() {
         return false;
@@ -173,7 +221,7 @@ pub fn set_track_visibility(state: &mut ProjectState, track_id: &str, visible: b
     let Some(t) = state.tracks.iter_mut().find(|t| t.id == track_id) else {
         return false;
     };
-    if t.visible == visible && t.hidden == !visible {
+    if t.visible == visible && t.hidden != visible {
         return false;
     }
     t.visible = visible;
@@ -298,12 +346,20 @@ pub fn add_clip_to_track(
 
     let id = state.next_id;
     state.next_id += 1;
+    let clean_name = safe_non_empty_name(&name, "Clip");
+    let text_style = if matches!(media_type.as_str(), "text" | "subtitle") {
+        let mut ts = TextStyle::default();
+        ts.content = clean_name.clone();
+        Some(ts)
+    } else {
+        None
+    };
 
     state.clips.push(Clip {
         id,
         asset_id,
         track_id,
-        name: safe_non_empty_name(&name, "Clip"),
+        name: clean_name,
         kind: track.track_type.clone(),
         media_type,
         start,
@@ -321,6 +377,12 @@ pub fn add_clip_to_track(
         } else {
             color
         },
+        transform: ClipTransform::default(),
+        text_style,
+        color_adjustment: ColorAdjustment::default(),
+        effects: Vec::new(),
+        audio_settings: AudioSettings::default(),
+        keyframes: Vec::new(),
     });
     id
 }
@@ -342,6 +404,9 @@ pub fn remove_clip(state: &mut ProjectState, id: u32) -> bool {
         return false;
     }
     state.clips.retain(|clip| clip.id != id);
+    state
+        .transitions
+        .retain(|t| t.from_clip_id != id && t.to_clip_id != id);
     state.playhead = state.playhead.min(duration(state));
     true
 }
@@ -480,10 +545,13 @@ pub fn trim_left(state: &mut ProjectState, id: u32, new_start: f64) -> bool {
 }
 
 pub fn rename_clip(state: &mut ProjectState, id: u32, name: &str) -> bool {
-    let Some(c) = state.clips.iter_mut().find(|c| c.id == id) else {
-        return false;
+    let (track_id, clip_locked) = {
+        let Some(c) = state.clips.iter().find(|c| c.id == id) else {
+            return false;
+        };
+        (c.track_id.clone(), c.locked)
     };
-    if c.locked || is_track_locked(state, &c.track_id) {
+    if clip_locked || is_track_locked(state, &track_id) {
         return false;
     }
     let trimmed = name.trim();
@@ -491,6 +559,9 @@ pub fn rename_clip(state: &mut ProjectState, id: u32, name: &str) -> bool {
         return false;
     }
     let next_name: String = trimmed.chars().take(180).collect();
+    let Some(c) = state.clips.iter_mut().find(|c| c.id == id) else {
+        return false;
+    };
     if c.name == next_name {
         return false;
     }
@@ -518,6 +589,15 @@ pub fn set_clip_lock(state: &mut ProjectState, id: u32, locked: bool) -> bool {
     }
     c.locked = locked;
     true
+}
+
+fn strip_split_suffix(name: &str) -> &str {
+    if let Some(pos) = name.rfind(" (phần ") {
+        if name.ends_with(')') {
+            return &name[..pos];
+        }
+    }
+    name
 }
 
 pub fn split_clip(state: &mut ProjectState, id: u32, at: f64) -> u32 {
@@ -548,9 +628,99 @@ pub fn split_clip(state: &mut ProjectState, id: u32, at: f64) -> u32 {
     right.duration -= local;
     right.source_start += local * original.speed;
     right.source_end = Some(right.source_start + right.duration * right.speed);
-    right.name = format!("{} (phần 2)", right.name);
+    let base_name = strip_split_suffix(&right.name);
+    right.name = safe_non_empty_name(&format!("{base_name} (phần 2)"), "Clip (phần 2)");
     state.clips.push(right);
     new_id
+}
+
+pub fn patch_clip_properties(
+    state: &mut ProjectState,
+    id: u32,
+    patch: serde_json::Value,
+) -> Result<bool, String> {
+    let (track_id, clip_locked) = {
+        let Some(c) = state.clips.iter().find(|c| c.id == id) else {
+            return Ok(false);
+        };
+        (c.track_id.clone(), c.locked)
+    };
+    if clip_locked || is_track_locked(state, &track_id) {
+        return Ok(false);
+    }
+
+    let Some(c) = state.clips.iter_mut().find(|c| c.id == id) else {
+        return Ok(false);
+    };
+
+    if let Some(speed) = patch.get("speed").and_then(|v| v.as_f64()) {
+        c.speed = safe_speed(speed);
+        c.source_end = Some(c.source_start + c.duration * c.speed);
+    }
+    if let Some(opacity) = patch.get("opacity").and_then(|v| v.as_f64()) {
+        c.opacity = safe_opacity(opacity);
+    }
+    if let Some(vol) = patch.get("volume").and_then(|v| v.as_f64()) {
+        c.volume = safe_clamped(vol, 0.0, 2.0, 1.0);
+    }
+    if let Some(tr_val) = patch.get("transform") {
+        let tr: ClipTransform = serde_json::from_value(tr_val.clone())
+            .map_err(|e| format!("Transform không hợp lệ: {e}"))?;
+        c.transform = tr;
+    }
+    if let Some(ts_val) = patch.get("textStyle") {
+        let ts: TextStyle = serde_json::from_value(ts_val.clone())
+            .map_err(|e| format!("TextStyle không hợp lệ: {e}"))?;
+        c.text_style = Some(ts);
+    }
+    if let Some(ca_val) = patch.get("colorAdjustment") {
+        let ca: ColorAdjustment = serde_json::from_value(ca_val.clone())
+            .map_err(|e| format!("ColorAdjustment không hợp lệ: {e}"))?;
+        c.color_adjustment = ca;
+    }
+    if let Some(eff_val) = patch.get("effects") {
+        let effects: Vec<EffectItem> = serde_json::from_value(eff_val.clone())
+            .map_err(|e| format!("Effects không hợp lệ: {e}"))?;
+        c.effects = effects;
+    }
+    if let Some(aud_val) = patch.get("audioSettings") {
+        let aud: AudioSettings = serde_json::from_value(aud_val.clone())
+            .map_err(|e| format!("AudioSettings không hợp lệ: {e}"))?;
+        c.audio_settings = aud;
+    }
+    if let Some(kf_val) = patch.get("keyframes") {
+        let kfs: Vec<Keyframe> = serde_json::from_value(kf_val.clone())
+            .map_err(|e| format!("Keyframes không hợp lệ: {e}"))?;
+        c.keyframes = kfs;
+    }
+
+    Ok(true)
+}
+
+pub fn add_transition(state: &mut ProjectState, mut tr: Transition) -> Result<String, String> {
+    if !state.clips.iter().any(|c| c.id == tr.from_clip_id)
+        || !state.clips.iter().any(|c| c.id == tr.to_clip_id)
+    {
+        return Err("Clip liên kết transition không tồn tại".to_string());
+    }
+    if tr.id.trim().is_empty() {
+        tr.id = format!("tr-{}", state.next_id);
+        state.next_id = state.next_id.saturating_add(1);
+    }
+    tr.duration = safe_clamped(tr.duration, 0.1, 5.0, 0.5);
+    tr.intensity = safe_clamped(tr.intensity, 0.0, 1.0, 1.0);
+    state
+        .transitions
+        .retain(|existing| !(existing.from_clip_id == tr.from_clip_id && existing.to_clip_id == tr.to_clip_id));
+    let id = tr.id.clone();
+    state.transitions.push(tr);
+    Ok(id)
+}
+
+pub fn remove_transition(state: &mut ProjectState, id: &str) -> bool {
+    let before = state.transitions.len();
+    state.transitions.retain(|t| t.id != id);
+    state.transitions.len() != before
 }
 
 pub fn add_marker(state: &mut ProjectState, time: f64, label: &str, color: &str) -> String {

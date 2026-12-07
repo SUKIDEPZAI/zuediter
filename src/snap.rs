@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::project::ProjectState;
-use crate::timeline::duration;
+use crate::validation::MAX_TIME;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -33,10 +33,19 @@ pub fn collect_snap_points(
         time: state.playhead,
         kind: "playhead".to_string(),
     });
-    let total = duration(state);
-    if total > 0.0 {
+
+    // Compute timeline end strictly from clips other than exclude_clip_id to avoid self-snap
+    let other_end = state
+        .clips
+        .iter()
+        .filter(|c| c.id != exclude_clip_id)
+        .map(|c| c.start + c.duration)
+        .fold(0.0_f64, f64::max)
+        .min(MAX_TIME);
+
+    if other_end > 0.0 {
         points.push(SnapPoint {
-            time: total,
+            time: other_end,
             kind: "timeline_end".to_string(),
         });
     }

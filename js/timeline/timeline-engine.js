@@ -93,7 +93,7 @@ export class TimelineEngine {
 
     if (this.trackLanesEl) {
       this.trackLanesEl.addEventListener("click", (event) => {
-        if (event.target.closest(".clip")) return;
+        if (event.target.closest(".clip") || event.target.closest(".transition-badge")) return;
         const rect = this.trackLanesEl.getBoundingClientRect();
         const t = Math.max(0, (event.clientX - rect.left) / this.zoom);
         this.onSeek(t);
@@ -126,16 +126,26 @@ export class TimelineEngine {
         const trackId = lane?.dataset.trackId;
         const rect = this.trackLanesEl.getBoundingClientRect();
         const dropTime = Math.max(0, (event.clientX - rect.left) / this.zoom);
-        const dur = asset.metadata?.duration || 5;
+        const dur = asset.metadata?.duration || asset.metadata?.defaultClipDuration || 5;
 
         const id = trackId
-          ? this.state.addClipToTrack(asset.id, asset.name, trackId, dropTime, dur, asset.type)
-          : this.state.addClip(asset.id, asset.name, asset.type, dur, asset.type);
+          ? this.state.addClipToTrack(asset.id, asset.name, trackId, dropTime, dur, "")
+          : this.state.addClip(asset.id, asset.name, asset.type, dur, "");
         if (!id) {
           this.onToast("Track này không tương thích với loại media hoặc đang bị khóa.");
         }
       });
     }
+  }
+
+  updateSelectionOnly() {
+    if (!this.trackLanesEl) return;
+    this.trackLanesEl.querySelectorAll(".clip").forEach((el) => {
+      el.classList.toggle("selected", Number(el.dataset.id) === this.state.selectedClipId);
+    });
+    this.trackLanesEl.querySelectorAll(".transition-badge").forEach((el) => {
+      el.classList.toggle("selected", el.dataset.id === this.state.selectedTransitionId);
+    });
   }
 
   render() {
@@ -164,6 +174,7 @@ export class TimelineEngine {
       viewportWidth,
       zoom: this.zoom,
       markers: this.state.markers,
+      fps: this.state.settings?.fps || 30,
     });
   }
 
@@ -187,6 +198,7 @@ export class TimelineEngine {
       title.textContent = track.name;
       title.title = `${track.name} (Nhấp đúp để đổi tên)`;
       title.ondblclick = () => {
+        if (track.locked) return this.onToast("Track đang bị khóa.");
         const next = window.prompt("Đổi tên track:", track.name);
         if (next && next.trim()) this.state.renameTrack(track.id, next.trim());
       };
@@ -241,17 +253,18 @@ export class TimelineEngine {
         e.preventDefault();
         const startY = e.clientY;
         const startH = track.height || 76;
+        let finalH = startH;
         resizeHandle.setPointerCapture?.(e.pointerId);
         const onMove = (me) => {
-          const nextH = Math.max(44, Math.min(240, startH + (me.clientY - startY)));
-          this.state.setTrackHeight(track.id, nextH);
-          header.style.height = `${nextH}px`;
+          finalH = Math.max(44, Math.min(240, startH + (me.clientY - startY)));
+          header.style.height = `${finalH}px`;
           const lane = this.trackLanesEl?.querySelector(`.lane[data-track-id="${track.id}"]`);
-          if (lane) lane.style.height = `${nextH}px`;
+          if (lane) lane.style.height = `${finalH}px`;
         };
         const onUp = () => {
           window.removeEventListener("pointermove", onMove);
           window.removeEventListener("pointerup", onUp);
+          this.state.setTrackHeight(track.id, finalH);
         };
         window.addEventListener("pointermove", onMove);
         window.addEventListener("pointerup", onUp, { once: true });
@@ -268,6 +281,7 @@ export class TimelineEngine {
     if (!this.trackLanesEl) return;
     const tracks = this.state.tracks;
     const allClips = this.state.clips;
+    const transitions = this.state.transitions || [];
     const scrollLeft = this.scrollEl ? this.scrollEl.scrollLeft : 0;
     const viewportW = this.scrollEl ? Math.max(400, this.scrollEl.clientWidth - 190) : 1200;
     const { startTime, endTime } = computeVisibleWindow({
@@ -278,34 +292,39 @@ export class TimelineEngine {
     });
     const visibleClips = filterVisibleClips(allClips, startTime, endTime);
 
-    // Keep playhead & snapGuide elements
-    const existingLanes = new Map();
-    this.trackLanesEl.querySelectorAll(".lane").forEach((el) => {
-      existingLanes.set(el.dataset.trackId, el);
-    });
+    this.trackLanesEl.querySelectorAll(".lane").forEach((el) => el.remove());
 
-    const laneElements = [];
     for (const track of tracks) {
-      let lane = existingLanes.get(track.id);
-      if (!lane) {
-        lane = document.createElement("div");
-      }
+      const lane = document.createElement("div");
       lane.className = `lane type-${track.track_type}${track.locked ? " locked" : ""}${!track.visible ? " hidden-track" : ""}`;
       lane.dataset.trackId = track.id;
       lane.dataset.kind = track.track_type;
       lane.style.height = `${track.height || 76}px`;
-      lane.replaceChildren();
 
       const trackClips = visibleClips.filter((c) => c.track_id === track.id);
       for (const clip of trackClips) {
         lane.append(this.buildClipElement(clip, track));
       }
-      laneElements.push(lane);
-    }
 
-    // Reconcile lane order cleanly while preserving playheadLine and snapGuide
-    this.trackLanesEl.querySelectorAll(".lane").forEach((el) => el.remove());
-    for (const lane of laneElements) {
+      // Render transition badges on this track
+      const trackClipIds = new Set(trackClips.map((c) => c.id));
+      for (const tr of transitions) {
+        if (!trackClipIds.has(tr.fromClipId)) continue;
+        const fromClip = trackClips.find((c) => c.id === tr.fromClipId);
+        if (!fromClip) continue;
+        const badge = document.createElement("button");
+        badge.className = `transition-badge${this.state.selectedTransitionId === tr.id ? " selected" : ""}`;
+        badge.dataset.id = tr.id;
+        badge.style.left = `${(fromClip.start + fromClip.duration) * this.zoom - 11}px`;
+        badge.title = `Chuyển cảnh: ${tr.type} (${tr.duration}s)`;
+        badge.textContent = "⇄";
+        badge.onclick = (e) => {
+          e.stopPropagation();
+          this.state.selectTransition(tr.id);
+        };
+        lane.append(badge);
+      }
+
       this.trackLanesEl.insertBefore(lane, this.playheadLineEl);
     }
   }
@@ -325,7 +344,6 @@ export class TimelineEngine {
 
     const asset = this.assets.get(clip.asset_id);
 
-    // Real visual strip for video/image or real waveform for audio
     if ((clip.media_type === "video" || clip.media_type === "image") && asset && !asset.missing) {
       const strip = document.createElement("div");
       strip.className = "clip-thumbs";
@@ -347,7 +365,7 @@ export class TimelineEngine {
               img.alt = "";
               slot.replaceChildren(img);
             }
-          });
+          }).catch(() => {});
         }
         strip.append(slot);
       }
@@ -355,6 +373,10 @@ export class TimelineEngine {
     } else if (clip.media_type === "audio" && asset && !asset.missing) {
       const waveCanvas = document.createElement("canvas");
       waveCanvas.className = "clip-waveform";
+      const cs = getComputedStyle(document.documentElement);
+      const waveColor = track.muted
+        ? (cs.getPropertyValue("--text-muted").trim() || "#6e7a8a")
+        : (cs.getPropertyValue("--cyan").trim() || "#57c8dc");
       const drawWave = (peaks) => {
         if (!waveCanvas.isConnected) return;
         renderWaveformToCanvas(waveCanvas, peaks, {
@@ -362,7 +384,7 @@ export class TimelineEngine {
           duration: clip.duration,
           width: Math.min(2048, widthPx),
           height: Math.max(20, (track.height || 58) - 16),
-          color: track.muted ? "#58707a" : "#67d8f0",
+          color: waveColor,
         });
       };
       const cachedWave = this.waveforms.getCached(asset);
@@ -371,9 +393,28 @@ export class TimelineEngine {
       } else if (!this.waveforms.hasError(asset)) {
         this.waveforms.getWaveform(asset).then((peaks) => {
           if (peaks) drawWave(peaks);
-        });
+        }).catch(() => {});
       }
       el.append(waveCanvas);
+    }
+
+    // Keyframe diamond markers on clip
+    if (clip.keyframes?.length) {
+      const seenTimes = new Set();
+      for (const kf of clip.keyframes) {
+        const key = kf.time.toFixed(2);
+        if (seenTimes.has(key)) continue;
+        seenTimes.add(key);
+        const dot = document.createElement("button");
+        dot.className = "clip-kf-dot";
+        dot.style.left = `${Math.max(4, Math.min(widthPx - 8, kf.time * this.zoom))}px`;
+        dot.title = `Keyframe ${kf.property} @ ${kf.time.toFixed(2)}s`;
+        dot.onclick = (e) => {
+          e.stopPropagation();
+          this.onSeek(clip.start + kf.time);
+        };
+        el.append(dot);
+      }
     }
 
     const leftHandle = document.createElement("div");
@@ -410,17 +451,23 @@ export class TimelineEngine {
     if (event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
-    this.state.selectClip(clip.id);
+
     if (clip.locked || track.locked) {
+      this.state.selectClip(clip.id);
       this.onToast("Clip hoặc track đang bị khóa.");
       return;
     }
+
+    // Pointer capture BEFORE selection state change so DOM element stays mounted
+    try {
+      el.setPointerCapture?.(event.pointerId);
+    } catch {}
+    this.state.selectClip(clip.id);
 
     let mode = "move";
     if (event.target.classList.contains("left")) mode = "trim-left";
     else if (event.target.classList.contains("right")) mode = "trim-right";
 
-    el.setPointerCapture?.(event.pointerId);
     this.state.beginTransaction();
 
     this.dragState = {
@@ -435,17 +482,33 @@ export class TimelineEngine {
       el,
     };
 
-    const onMove = (e) => this.onPointerMove(e);
-    const onUp = (e) => {
+    const cleanup = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("keydown", onEsc);
+    };
+
+    const onMove = (e) => this.onPointerMove(e);
+    const onUp = (e) => {
+      cleanup();
       this.onPointerUp(e);
+    };
+    const onCancel = (e) => {
+      cleanup();
+      this.onPointerCancel(e);
+    };
+    const onEsc = (e) => {
+      if (e.key === "Escape") {
+        cleanup();
+        this.onPointerCancel(e);
+      }
     };
 
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("keydown", onEsc);
   }
 
   onPointerMove(event) {
@@ -532,11 +595,25 @@ export class TimelineEngine {
     if (!this.dragState || (event.pointerId !== undefined && event.pointerId !== this.dragState.pointerId)) {
       return;
     }
-    this.dragState.el?.releasePointerCapture?.(event.pointerId);
+    try { this.dragState.el?.releasePointerCapture?.(event.pointerId); } catch {}
     this.dragState = null;
     this.updateSnapGuide(null);
     this.hideTrimTooltip();
     this.state.commitTransaction();
+    this.render();
+  }
+
+  onPointerCancel(event) {
+    if (!this.dragState) return;
+    try {
+      if (event?.pointerId !== undefined) {
+        this.dragState.el?.releasePointerCapture?.(event.pointerId);
+      }
+    } catch {}
+    this.dragState = null;
+    this.updateSnapGuide(null);
+    this.hideTrimTooltip();
+    this.state.cancelTransaction();
     this.render();
   }
 
@@ -606,6 +683,10 @@ export class TimelineEngine {
 
   openClipContextMenu(x, y, clip, track) {
     if (!this.contextMenu) return;
+    const nextClipOnTrack = this.state.clips
+      .filter((c) => c.track_id === clip.track_id && c.id !== clip.id && c.start >= clip.start + clip.duration - 0.1)
+      .sort((a, b) => a.start - b.start)[0];
+
     this.contextMenu.show(x, y, [
       {
         label: "✂ Tách clip tại đầu phát",
@@ -614,6 +695,22 @@ export class TimelineEngine {
           if (!this.state.splitClip(clip.id, this.state.playhead)) {
             this.onToast("Đặt đầu phát cách hai mép clip ít nhất 0,1 giây.");
           }
+        },
+      },
+      {
+        label: "⇄ Thêm chuyển cảnh tới clip kế tiếp",
+        disabled: !nextClipOnTrack || clip.locked || track.locked,
+        action: () => {
+          this.state.addTransition({
+            id: "",
+            fromClipId: clip.id,
+            toClipId: nextClipOnTrack.id,
+            type: "fade",
+            duration: 0.5,
+            direction: "left",
+            intensity: 1.0,
+          });
+          this.onToast("Đã thêm chuyển cảnh Fade");
         },
       },
       {
@@ -657,6 +754,7 @@ export class TimelineEngine {
       },
       {
         label: "✎ Đổi tên track",
+        disabled: track.locked,
         action: () => {
           const next = window.prompt("Tên track mới:", track.name);
           if (next && next.trim()) this.state.renameTrack(track.id, next.trim());
@@ -666,10 +764,10 @@ export class TimelineEngine {
       {
         label: "🗑 Xóa track",
         danger: true,
-        disabled: this.state.tracks.length <= 1,
+        disabled: track.locked || this.state.tracks.length <= 1,
         action: () => {
           if (!this.state.removeTrack(track.id)) {
-            this.onToast("Cần giữ lại ít nhất 1 track trong dự án.");
+            this.onToast("Không thể xóa track đang bị khóa hoặc track cuối cùng.");
           }
         },
       },

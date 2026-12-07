@@ -47,6 +47,18 @@ export function computeRulerTicks(startTime, endTime, zoom) {
   return { majorStep, minorStep, majors, minors };
 }
 
+function getThemeRulerPalette() {
+  if (typeof getComputedStyle === "function" && typeof document !== "undefined") {
+    const cs = getComputedStyle(document.documentElement);
+    return {
+      minorTick: cs.getPropertyValue("--border").trim() || "#2d3345",
+      majorTick: cs.getPropertyValue("--border-strong").trim() || "#4b536b",
+      labelText: cs.getPropertyValue("--text-muted").trim() || "#8d96ab",
+    };
+  }
+  return { minorTick: "#2d3345", majorTick: "#4b536b", labelText: "#8d96ab" };
+}
+
 export function renderRulerCanvas(canvas, {
   scrollLeft = 0,
   viewportWidth = 1000,
@@ -64,11 +76,12 @@ export function renderRulerCanvas(canvas, {
   if (!ctx) return;
   ctx.clearRect(0, 0, w, h);
 
+  const palette = getThemeRulerPalette();
   const startTime = Math.max(0, scrollLeft / zoom);
   const endTime = (scrollLeft + w) / zoom;
   const { majors, minors, majorStep } = computeRulerTicks(startTime, endTime, zoom);
 
-  ctx.strokeStyle = "#2d3345";
+  ctx.strokeStyle = palette.minorTick;
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (const t of minors) {
@@ -79,8 +92,8 @@ export function renderRulerCanvas(canvas, {
   }
   ctx.stroke();
 
-  ctx.strokeStyle = "#4b536b";
-  ctx.fillStyle = "#8d96ab";
+  ctx.strokeStyle = palette.majorTick;
+  ctx.fillStyle = palette.labelText;
   ctx.font = "10px 'DM Sans', sans-serif";
   ctx.beginPath();
   for (const t of majors) {

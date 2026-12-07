@@ -1,8 +1,9 @@
+import { RenderPipeline } from "../preview/render-pipeline.js";
+
 export function computeExportDimensions(srcWidth, srcHeight, maxWidth = 1920, maxHeight = 1080) {
   const w = Number.isFinite(srcWidth) && srcWidth > 0 ? srcWidth : 1280;
   const h = Number.isFinite(srcHeight) && srcHeight > 0 ? srcHeight : 720;
   const scale = Math.min(1, maxWidth / w, maxHeight / h);
-  // Ensure even dimensions for VP8/VP9 encoders
   const outW = Math.max(2, Math.round((w * scale) / 2) * 2);
   const outH = Math.max(2, Math.round((h * scale) / 2) * 2);
   return { width: outW, height: outH };
@@ -88,7 +89,7 @@ export class ExportManager {
     }
   }
 
-  async exportSelectedClip({ clip, asset, onProgress = () => {} }) {
+  async exportSelectedClip({ clip, asset, projectSettings = null, onProgress = () => {} }) {
     if (!clip || clip.kind !== "video" || !asset || asset.type !== "video" || asset.missing || !asset.url) {
       throw new Error("Hãy chọn một clip video hợp lệ trên timeline để xuất.");
     }
@@ -109,8 +110,10 @@ export class ExportManager {
     source.muted = true;
     source.playsInline = true;
 
+    const pipeline = new RenderPipeline();
     let stream = null;
     let recorder = null;
+    let fallbackTimer = 0;
 
     try {
       onProgress(0, "Đang tải metadata video...");
@@ -121,16 +124,17 @@ export class ExportManager {
         },
       });
 
+      const speed = Math.max(0.25, Math.min(4.0, Number(clip.speed) || 1));
+      source.playbackRate = speed;
+
       const maxStart = Number.isFinite(source.duration) && source.duration > 0
         ? Math.max(0, source.duration - 0.05)
         : 0;
       const startOffset = Math.min(Math.max(0, clip.source_start || 0), maxStart);
-      const exportDuration = Math.min(
-        clip.duration,
-        Number.isFinite(source.duration) && source.duration > 0
-          ? Math.max(0.1, source.duration - startOffset)
-          : clip.duration
-      );
+      const maxOutputBySource = Number.isFinite(source.duration) && source.duration > 0
+        ? Math.max(0.1, (source.duration - startOffset) / speed)
+        : clip.duration;
+      const exportDuration = Math.min(clip.duration, maxOutputBySource);
 
       onProgress(0.05, "Đang tua đến điểm bắt đầu...");
       await waitForMediaEvent(source, "seeked", {
@@ -140,12 +144,14 @@ export class ExportManager {
         },
       });
 
-      // Ensure at least HAVE_CURRENT_DATA before drawing the first frame
       if (source.readyState < 2) {
         await waitForMediaEvent(source, "canplay", { signal });
       }
 
-      const { width, height } = computeExportDimensions(source.videoWidth, source.videoHeight);
+      const targetW = projectSettings?.width || source.videoWidth || 1280;
+      const targetH = projectSettings?.height || source.videoHeight || 720;
+      const { width, height } = computeExportDimensions(targetW, targetH);
+
       const canvas = this.documentRef.createElement("canvas");
       canvas.width = width;
       canvas.height = height;
@@ -163,39 +169,85 @@ export class ExportManager {
         recorder.onstop = resolve;
       });
 
-      ctx.fillStyle = "#000000";
-      ctx.fillRect(0, 0, width, height);
-      ctx.drawImage(source, 0, 0, width, height);
+      const drawCurrentFrame = (localOutTime) => {
+        ctx.fillStyle = projectSettings?.background || "#000000";
+        ctx.fillRect(0, 0, width, height);
+        pipeline.renderVisualClipToContext(
+          ctx,
+          width,
+          height,
+          source,
+          source.videoWidth || width,
+          source.videoHeight || height,
+          clip,
+          localOutTime
+        );
+      };
 
+      drawCurrentFrame(0);
       recorder.start(250);
       await source.play();
 
-      const targetEndSourceTime = startOffset + exportDuration;
+      const targetEndSourceTime = startOffset + exportDuration * speed;
       const startedAt = performance.now();
-      const maxWallMs = exportDuration * 1000 + 500;
+      const maxWallMs = exportDuration * 1000 + 2500;
+      let lastRenderedOutTime = 0;
 
       await new Promise((resolve, reject) => {
-        const onAbort = () => reject(new DOMException("Người dùng đã hủy xuất video", "AbortError"));
+        let done = false;
+        const finish = (err = null) => {
+          if (done) return;
+          done = true;
+          clearInterval(fallbackTimer);
+          signal.removeEventListener("abort", onAbort);
+          if (err) reject(err);
+          else resolve();
+        };
+
+        const onAbort = () => finish(new DOMException("Người dùng đã hủy xuất video", "AbortError"));
         signal.addEventListener("abort", onAbort, { once: true });
 
-        const drawLoop = () => {
-          if (signal.aborted) return;
-          const elapsed = performance.now() - startedAt;
-          const reachedSourceEnd = source.currentTime >= targetEndSourceTime - 0.02;
-          if (source.ended || source.paused || reachedSourceEnd || elapsed >= maxWallMs) {
-            signal.removeEventListener("abort", onAbort);
-            resolve();
+        const step = () => {
+          if (done || signal.aborted) return;
+          const wallSec = (performance.now() - startedAt) / 1000;
+          const localOutTime = Math.max(0, (source.currentTime - startOffset) / speed);
+          lastRenderedOutTime = Math.max(lastRenderedOutTime, localOutTime);
+
+          const reachedEnd = source.currentTime >= targetEndSourceTime - 0.02 || wallSec >= exportDuration;
+          if (source.ended || reachedEnd) {
+            drawCurrentFrame(exportDuration);
+            finish();
             return;
           }
-          ctx.drawImage(source, 0, 0, width, height);
-          const pct = Math.min(0.99, Math.max(0.05, (source.currentTime - startOffset) / exportDuration));
+          if (performance.now() - startedAt >= maxWallMs) {
+            finish(new Error("Quá thời gian xuất video; tiến trình bị gián đoạn."));
+            return;
+          }
+
+          drawCurrentFrame(localOutTime);
+          const pct = Math.min(0.99, Math.max(0.05, localOutTime / exportDuration));
           onProgress(pct, `Đang xuất video (${Math.round(pct * 100)}%)...`);
-          requestAnimationFrame(drawLoop);
+
+          if (typeof source.requestVideoFrameCallback === "function" && !document.hidden) {
+            source.requestVideoFrameCallback(() => step());
+          } else if (!document.hidden) {
+            requestAnimationFrame(step);
+          }
         };
-        requestAnimationFrame(drawLoop);
+
+        // Timer fallback keeps export progressing even when browser tab is hidden
+        fallbackTimer = setInterval(() => {
+          if (document.hidden && !done) step();
+        }, 33);
+
+        step();
       });
 
       source.pause();
+      if (lastRenderedOutTime < exportDuration * 0.85 && exportDuration > 0.5) {
+        throw new Error("Tệp xuất bị thiếu khung hình so với thời lượng clip.");
+      }
+
       if (recorder.state !== "inactive") {
         recorder.stop();
       }
@@ -217,10 +269,12 @@ export class ExportManager {
         width,
         height,
         duration: exportDuration,
-        hasAudio: false, // Phase 1: video-only WebM single-clip export
+        hasAudio: false,
       };
     } finally {
       this.activeAbort = null;
+      clearInterval(fallbackTimer);
+      pipeline.destroy();
       try {
         source.pause();
         source.removeAttribute("src");
