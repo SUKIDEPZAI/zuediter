@@ -1,8 +1,10 @@
 const DB_NAME = "bk-edit-db";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_PROJECTS = "projects";
 const STORE_MEDIA = "mediaBlobs";
 const STORE_META = "meta";
+const STORE_WAVEFORMS = "waveformCache";
+const STORE_THUMBNAILS = "thumbnailCache";
 
 function reqToPromise(request) {
   return new Promise((resolve, reject) => {
@@ -52,6 +54,12 @@ export class ProjectStorage {
           if (!db.objectStoreNames.contains(STORE_META)) {
             db.createObjectStore(STORE_META, { keyPath: "key" });
           }
+          if (!db.objectStoreNames.contains(STORE_WAVEFORMS)) {
+            db.createObjectStore(STORE_WAVEFORMS, { keyPath: "key" });
+          }
+          if (!db.objectStoreNames.contains(STORE_THUMBNAILS)) {
+            db.createObjectStore(STORE_THUMBNAILS, { keyPath: "key" });
+          }
         };
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => {
@@ -97,7 +105,6 @@ export class ProjectStorage {
         projectJson,
       });
 
-      // Clean up orphaned media blobs for this project
       const existingMedia = await reqToPromise(mediaStore.index("byProject").getAll(projectId));
       for (const item of existingMedia) {
         if (!referencedIds.has(item.assetId)) {
@@ -105,7 +112,6 @@ export class ProjectStorage {
         }
       }
 
-      // Store/update available blobs
       for (const asset of projectDoc.assets || []) {
         const blob = mediaBlobsMap.get(asset.id);
         if (blob) {
@@ -132,25 +138,17 @@ export class ProjectStorage {
     const db = await this.open();
     const tx = db.transaction([STORE_PROJECTS, STORE_MEDIA, STORE_META], "readwrite");
     const record = await reqToPromise(tx.objectStore(STORE_PROJECTS).get(projectId));
-    if (!record) {
-      return null;
-    }
+    if (!record) return null;
     const mediaRecords = await reqToPromise(
       tx.objectStore(STORE_MEDIA).index("byProject").getAll(projectId)
     );
     const mediaBlobs = new Map();
     for (const item of mediaRecords) {
-      if (item.blob) {
-        mediaBlobs.set(item.assetId, item.blob);
-      }
+      if (item.blob) mediaBlobs.set(item.assetId, item.blob);
     }
     tx.objectStore(STORE_META).put({ key: "lastActiveProjectId", value: projectId });
     await txDone(tx);
-    return {
-      record,
-      projectJson: record.projectJson,
-      mediaBlobs,
-    };
+    return { record, projectJson: record.projectJson, mediaBlobs };
   }
 
   async listProjects() {
@@ -205,5 +203,30 @@ export class ProjectStorage {
       tx.objectStore(STORE_META).delete("lastActiveProjectId");
     }
     await txDone(tx);
+  }
+
+  async getCachedItem(storeName, key) {
+    try {
+      const db = await this.open();
+      if (!db.objectStoreNames.contains(storeName)) return null;
+      const tx = db.transaction([storeName], "readonly");
+      const res = await reqToPromise(tx.objectStore(storeName).get(key));
+      await txDone(tx);
+      return res || null;
+    } catch {
+      return null;
+    }
+  }
+
+  async setCachedItem(storeName, value) {
+    try {
+      const db = await this.open();
+      if (!db.objectStoreNames.contains(storeName)) return;
+      const tx = db.transaction([storeName], "readwrite");
+      tx.objectStore(storeName).put(value);
+      await txDone(tx);
+    } catch {
+      // Cache writes are best-effort; ignore quota errors
+    }
   }
 }

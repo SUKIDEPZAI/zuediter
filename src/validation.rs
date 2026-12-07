@@ -2,6 +2,8 @@ pub const CURRENT_SCHEMA_VERSION: u32 = 2;
 pub const MIN_DURATION: f64 = 0.1;
 pub const MAX_TIME: f64 = 86_400.0;
 pub const MAX_NAME_LEN: usize = 180;
+pub const MIN_TRACK_HEIGHT: u32 = 44;
+pub const MAX_TRACK_HEIGHT: u32 = 240;
 
 pub fn safe_time(value: f64) -> f64 {
     if value.is_finite() {
@@ -45,6 +47,30 @@ pub fn safe_opacity(value: f64) -> f64 {
     }
 }
 
+pub fn safe_speed(value: f64) -> f64 {
+    if value.is_finite() {
+        value.clamp(0.25, 4.0)
+    } else {
+        1.0
+    }
+}
+
+pub fn safe_track_height(value: u32, track_type: &str) -> u32 {
+    if value == 0 {
+        default_track_height(track_type)
+    } else {
+        value.clamp(MIN_TRACK_HEIGHT, MAX_TRACK_HEIGHT)
+    }
+}
+
+pub fn default_track_height(track_type: &str) -> u32 {
+    match track_type {
+        "video" | "image" | "overlay" => 76,
+        "audio" => 58,
+        _ => 46,
+    }
+}
+
 pub fn safe_non_empty_name(name: &str, fallback: &str) -> String {
     let trimmed = name.trim();
     if trimmed.is_empty() {
@@ -76,15 +102,35 @@ pub fn normalize_media_type(kind: &str) -> String {
         "audio" => "audio".to_string(),
         "image" => "image".to_string(),
         "text" => "text".to_string(),
+        "subtitle" => "subtitle".to_string(),
+        "overlay" => "overlay".to_string(),
+        "effect" => "effect".to_string(),
         _ => "video".to_string(),
     }
 }
 
 pub fn normalize_track_type(kind: &str) -> String {
     match kind.trim().to_ascii_lowercase().as_str() {
-        "video" | "image" => "video".to_string(),
+        "video" => "video".to_string(),
         "audio" => "audio".to_string(),
+        "image" => "image".to_string(),
         "text" => "text".to_string(),
+        "subtitle" => "subtitle".to_string(),
+        "overlay" => "overlay".to_string(),
+        "effect" => "effect".to_string(),
         _ => "video".to_string(),
+    }
+}
+
+pub fn is_media_compatible_with_track(media_type: &str, track_type: &str) -> bool {
+    match track_type {
+        "video" => matches!(media_type, "video" | "image" | "overlay"),
+        "image" => matches!(media_type, "image" | "video" | "overlay"),
+        "overlay" => matches!(media_type, "overlay" | "video" | "image"),
+        "audio" => media_type == "audio",
+        "text" => matches!(media_type, "text" | "subtitle"),
+        "subtitle" => matches!(media_type, "subtitle" | "text"),
+        "effect" => media_type == "effect",
+        _ => false,
     }
 }

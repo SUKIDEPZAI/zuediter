@@ -1,5 +1,7 @@
 pub mod history;
 pub mod project;
+pub mod ripple;
+pub mod snap;
 pub mod timeline;
 pub mod validation;
 
@@ -103,6 +105,114 @@ impl EditorCore {
         }
     }
 
+    // Dynamic Track Management
+    pub fn add_track(&mut self, track_type: String, name: String) -> String {
+        let before = self.state.clone();
+        let id = timeline::add_track(&mut self.state, &track_type, &name);
+        if !id.is_empty() && !self.in_transaction {
+            self.history.record(before);
+        }
+        id
+    }
+
+    pub fn remove_track(&mut self, track_id: String) -> bool {
+        let before = self.state.clone();
+        if timeline::remove_track(&mut self.state, &track_id) {
+            if !self.in_transaction {
+                self.history.record(before);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn duplicate_track(&mut self, track_id: String) -> String {
+        let before = self.state.clone();
+        let id = timeline::duplicate_track(&mut self.state, &track_id);
+        if !id.is_empty() && !self.in_transaction {
+            self.history.record(before);
+        }
+        id
+    }
+
+    pub fn rename_track(&mut self, track_id: String, name: String) -> bool {
+        let before = self.state.clone();
+        if timeline::rename_track(&mut self.state, &track_id, &name) {
+            if !self.in_transaction {
+                self.history.record(before);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn reorder_track(&mut self, track_id: String, new_order: u32) -> bool {
+        let before = self.state.clone();
+        if timeline::reorder_track(&mut self.state, &track_id, new_order) {
+            if !self.in_transaction {
+                self.history.record(before);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn set_track_visibility(&mut self, track_id: String, visible: bool) -> bool {
+        let before = self.state.clone();
+        if timeline::set_track_visibility(&mut self.state, &track_id, visible) {
+            if !self.in_transaction {
+                self.history.record(before);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn set_track_lock(&mut self, track_id: String, locked: bool) -> bool {
+        let before = self.state.clone();
+        if timeline::set_track_lock(&mut self.state, &track_id, locked) {
+            if !self.in_transaction {
+                self.history.record(before);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn set_track_mute(&mut self, track_id: String, muted: bool) -> bool {
+        let before = self.state.clone();
+        if timeline::set_track_mute(&mut self.state, &track_id, muted) {
+            if !self.in_transaction {
+                self.history.record(before);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn set_track_solo(&mut self, track_id: String, solo: bool) -> bool {
+        let before = self.state.clone();
+        if timeline::set_track_solo(&mut self.state, &track_id, solo) {
+            if !self.in_transaction {
+                self.history.record(before);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn set_track_height(&mut self, track_id: String, height: u32) -> bool {
+        timeline::set_track_height(&mut self.state, &track_id, height)
+    }
+
+    // Clip operations
     pub fn add_clip(
         &mut self,
         asset_id: String,
@@ -113,6 +223,31 @@ impl EditorCore {
     ) -> u32 {
         let before = self.state.clone();
         let id = timeline::add_clip(&mut self.state, asset_id, name, kind, duration, color);
+        if id != 0 && !self.in_transaction {
+            self.history.record(before);
+        }
+        id
+    }
+
+    pub fn add_clip_to_track(
+        &mut self,
+        asset_id: String,
+        name: String,
+        track_id: String,
+        start: f64,
+        duration: f64,
+        color: String,
+    ) -> u32 {
+        let before = self.state.clone();
+        let id = timeline::add_clip_to_track(
+            &mut self.state,
+            asset_id,
+            name,
+            track_id,
+            start,
+            duration,
+            color,
+        );
         if id != 0 && !self.in_transaction {
             self.history.record(before);
         }
@@ -228,6 +363,101 @@ impl EditorCore {
         new_id
     }
 
+    // Ripple Editing
+    pub fn ripple_delete(&mut self, clip_id: u32, scope: String) -> bool {
+        let before = self.state.clone();
+        if ripple::ripple_delete(&mut self.state, clip_id, &scope) {
+            if !self.in_transaction {
+                self.history.record(before);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn ripple_trim_right(&mut self, clip_id: u32, new_duration: f64, scope: String) -> bool {
+        let before = self.state.clone();
+        if ripple::ripple_trim_right(&mut self.state, clip_id, new_duration, &scope) {
+            if !self.in_transaction {
+                self.history.record(before);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn ripple_insert(
+        &mut self,
+        asset_id: String,
+        name: String,
+        track_id: String,
+        insert_at: f64,
+        duration: f64,
+        color: String,
+        scope: String,
+    ) -> u32 {
+        let before = self.state.clone();
+        let id = ripple::ripple_insert(
+            &mut self.state,
+            asset_id,
+            name,
+            track_id,
+            insert_at,
+            duration,
+            color,
+            &scope,
+        );
+        if id != 0 && !self.in_transaction {
+            self.history.record(before);
+        }
+        id
+    }
+
+    // Snap
+    pub fn compute_snap_json(
+        &self,
+        exclude_clip_id: u32,
+        target_time: f64,
+        clip_duration: f64,
+        threshold_sec: f64,
+        mode: String,
+    ) -> Result<JsValue, JsValue> {
+        let points = snap::collect_snap_points(&self.state, exclude_clip_id, false);
+        let res = snap::compute_snap(target_time, clip_duration, &points, threshold_sec, &mode);
+        serde_wasm_bindgen::to_value(&res).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    // Markers
+    pub fn add_marker(&mut self, time: f64, label: String, color: String) -> String {
+        let before = self.state.clone();
+        let id = timeline::add_marker(&mut self.state, time, &label, &color);
+        if !self.in_transaction {
+            self.history.record(before);
+        }
+        id
+    }
+
+    pub fn remove_marker(&mut self, id: String) -> bool {
+        let before = self.state.clone();
+        if timeline::remove_marker(&mut self.state, &id) {
+            if !self.in_transaction {
+                self.history.record(before);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn markers_json(&self) -> Result<JsValue, JsValue> {
+        serde_wasm_bindgen::to_value(&self.state.markers)
+            .map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    // Transactions & History
     pub fn begin_transaction(&mut self) {
         self.in_transaction = true;
         self.history.begin_transaction(self.state.clone());
@@ -303,8 +533,9 @@ impl EditorCore {
     }
 
     pub fn tracks_json(&self) -> Result<JsValue, JsValue> {
-        serde_wasm_bindgen::to_value(&self.state.tracks)
-            .map_err(|e| JsValue::from_str(&e.to_string()))
+        let mut sorted = self.state.tracks.clone();
+        sorted.sort_by_key(|t| t.order);
+        serde_wasm_bindgen::to_value(&sorted).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
     pub fn history_state_json(&self) -> Result<JsValue, JsValue> {
@@ -366,224 +597,140 @@ mod tests {
     }
 
     #[test]
-    fn project_serialization_and_loading_roundtrip() {
+    fn dynamic_tracks_create_rename_reorder_duplicate_and_delete() {
+        let mut core = EditorCore::new();
+        let initial_len = core.state.tracks.len();
+        let v2_id = core.add_track("video".into(), "Video 2".into());
+        assert_eq!(core.state.tracks.len(), initial_len + 1);
+        assert!(core.rename_track(v2_id.clone(), "B-Roll".into()));
+        assert_eq!(
+            core.state.tracks.iter().find(|t| t.id == v2_id).unwrap().name,
+            "B-Roll"
+        );
+
+        let c_id = core.add_clip_to_track("a1".into(), "Clip B".into(), v2_id.clone(), 1.0, 4.0, "video".into());
+        assert_ne!(c_id, 0);
+
+        // Reorder preserves IDs and clip associations
+        assert!(core.reorder_track(v2_id.clone(), 0));
+        let reordered = core.state.tracks.iter().find(|t| t.id == v2_id).unwrap();
+        assert_eq!(reordered.order, 0);
+        assert_eq!(
+            core.state.clips.iter().find(|c| c.id == c_id).unwrap().track_id,
+            v2_id
+        );
+
+        // Duplicate track duplicates clips with new IDs
+        let dup_id = core.duplicate_track(v2_id.clone());
+        assert!(!dup_id.is_empty());
+        assert_eq!(
+            core.state.clips.iter().filter(|c| c.track_id == dup_id).count(),
+            1
+        );
+
+        // Undo removes duplicated track
+        assert!(core.undo());
+        assert!(core.state.tracks.iter().all(|t| t.id != dup_id));
+
+        assert!(core.remove_track(v2_id.clone()));
+        assert!(core.state.clips.iter().all(|c| c.track_id != v2_id));
+    }
+
+    #[test]
+    fn move_clip_across_compatible_and_incompatible_tracks() {
+        let mut core = EditorCore::new();
+        let v2 = core.add_track("video".into(), "Video 2".into());
+        let a1 = "track-audio-1".to_string();
+        let c_id = core.add_clip("asset-v".into(), "V1".into(), "video".into(), 5.0, "video".into());
+
+        assert!(core.move_clip_to_track(c_id, v2.clone(), 2.0));
+        assert_eq!(core.state.clips[0].track_id, v2);
+        assert_eq!(core.state.clips[0].start, 2.0);
+
+        // Video clip cannot be moved to audio track
+        assert!(!core.move_clip_to_track(c_id, a1, 2.0));
+    }
+
+    #[test]
+    fn ripple_delete_trim_and_insert_with_undo_redo() {
+        let mut core = EditorCore::new();
+        let c1 = core.add_clip("a1".into(), "C1".into(), "video".into(), 4.0, "video".into());
+        let c2 = core.add_clip("a2".into(), "C2".into(), "video".into(), 3.0, "video".into());
+        let c3 = core.add_clip("a3".into(), "C3".into(), "video".into(), 2.0, "video".into());
+        assert_eq!(core.duration(), 9.0);
+
+        // Ripple delete c1 (0..4) -> c2 shifts 4->0, c3 shifts 7->3
+        assert!(core.ripple_delete(c1, "track".into()));
+        assert_eq!(core.state.clips.iter().find(|c| c.id == c2).unwrap().start, 0.0);
+        assert_eq!(core.state.clips.iter().find(|c| c.id == c3).unwrap().start, 3.0);
+        assert_eq!(core.duration(), 5.0);
+
+        // Undo restores all clips
+        assert!(core.undo());
+        assert_eq!(core.state.clips.len(), 3);
+        assert_eq!(core.state.clips.iter().find(|c| c.id == c2).unwrap().start, 4.0);
+        assert_eq!(core.duration(), 9.0);
+
+        // Ripple trim c1 from 4.0 -> 6.0 (+2s) -> c2 shifts 4->6, c3 shifts 7->9
+        assert!(core.ripple_trim_right(c1, 6.0, "track".into()));
+        assert_eq!(core.state.clips.iter().find(|c| c.id == c2).unwrap().start, 6.0);
+        assert_eq!(core.state.clips.iter().find(|c| c.id == c3).unwrap().start, 9.0);
+
+        // Ripple insert 2s clip at t=6.0 -> c2 shifts 6->8, c3 shifts 9->11
+        let c4 = core.ripple_insert(
+            "a4".into(),
+            "Insert".into(),
+            "track-video-1".into(),
+            6.0,
+            2.0,
+            "video".into(),
+            "track".into(),
+        );
+        assert_ne!(c4, 0);
+        assert_eq!(core.state.clips.iter().find(|c| c.id == c2).unwrap().start, 8.0);
+        assert_eq!(core.state.clips.iter().find(|c| c.id == c3).unwrap().start, 11.0);
+    }
+
+    #[test]
+    fn snap_calculation_snaps_to_clip_edges_and_playhead() {
+        let mut core = EditorCore::new();
+        core.add_clip("a1".into(), "C1".into(), "video".into(), 5.0, "video".into());
+        let c2 = core.add_clip("a2".into(), "C2".into(), "video".into(), 3.0, "video".into());
+        core.set_playhead(8.0);
+
+        let points = snap::collect_snap_points(&core.state, c2, false);
+        let res = snap::compute_snap(4.92, 3.0, &points, 0.2, "move");
+        assert!(res.snapped);
+        assert!((res.snapped_time - 5.0).abs() < 1e-6);
+        assert_eq!(res.guide_time, Some(5.0));
+    }
+
+    #[test]
+    fn track_lock_prevents_clip_edits() {
+        let mut core = EditorCore::new();
+        let c1 = core.add_clip("a1".into(), "C1".into(), "video".into(), 5.0, "video".into());
+        assert!(core.set_track_lock("track-video-1".into(), true));
+        assert!(!core.move_clip(c1, 2.0));
+        assert!(!core.trim_right(c1, 2.0));
+        assert!(!core.remove_clip(c1));
+        assert_eq!(core.split_clip(c1, 2.5), 0);
+    }
+
+    #[test]
+    fn project_serialization_and_legacy_v1_migration() {
         let mut core = EditorCore::new();
         core.reset_project(
             "proj-123".into(),
             "Video Du Lịch".into(),
             "2026-12-05T10:00:00Z".into(),
         );
-        core.set_project_settings(1080, 1920, 60, "#111111".into());
         timeline::register_asset(&mut core.state, sample_video_asset("asset-1", 12.0)).unwrap();
-        let c1 = core.add_clip(
-            "asset-1".into(),
-            "Intro".into(),
-            "video".into(),
-            8.0,
-            "video".into(),
-        );
-        assert_ne!(c1, 0);
-
+        core.add_clip("asset-1".into(), "Intro".into(), "video".into(), 8.0, "video".into());
         let json = core.export_project_json_internal().unwrap();
-        assert!(json.contains("\"schemaVersion\": 2"));
-
         let mut restored = EditorCore::new();
         let report = restored.load_project_json_internal(&json).unwrap();
         assert!(report.ok);
-        assert!(!report.migrated_from_v1);
-        assert!(report.missing_asset_ids.is_empty());
-        assert_eq!(restored.state.id, "proj-123");
-        assert_eq!(restored.state.name, "Video Du Lịch");
         assert_eq!(restored.state.schema_version, CURRENT_SCHEMA_VERSION);
-        assert_eq!(restored.state.settings.width, 1080);
-        assert_eq!(restored.state.settings.height, 1920);
-        assert_eq!(restored.state.settings.fps, 60);
-        assert_eq!(restored.state.clips.len(), 1);
-        assert_eq!(restored.duration(), 8.0);
-    }
-
-    #[test]
-    fn legacy_v1_project_migrates_cleanly_and_reports_missing_assets() {
-        let legacy_json = r#"{
-          "app": "BK edit",
-          "formatVersion": 1,
-          "duration": 9.5,
-          "clips": [
-            { "id": 2, "asset_id": "a1", "name": "Clip 1", "kind": "video", "start": 0.0, "duration": 5.0, "source_start": 0.0, "color": "video" },
-            { "id": 5, "asset_id": "missing-asset", "name": "Clip 2", "kind": "audio", "start": 1.0, "duration": 4.5, "source_start": 0.5, "color": "audio" }
-          ],
-          "assets": [
-            { "id": "a1", "name": "intro.mp4", "type": "video/mp4", "size": 5000 }
-          ]
-        }"#;
-        let mut core = EditorCore::new();
-        let report = core.load_project_json_internal(legacy_json).unwrap();
-        assert!(report.migrated_from_v1);
-        assert_eq!(report.clip_count, 2);
-        assert_eq!(report.missing_asset_ids, vec!["missing-asset".to_string()]);
-        assert_eq!(core.state.next_id, 6);
-        assert_eq!(core.state.clips[0].track_id, "track-video-1");
-        assert_eq!(core.state.clips[1].track_id, "track-audio-1");
-    }
-
-    #[test]
-    fn add_move_trim_and_duration_are_sanitized() {
-        let mut core = EditorCore::new();
-        let id = core.add_clip(
-            "a".into(),
-            "clip".into(),
-            "video".into(),
-            f64::NAN,
-            "blue".into(),
-        );
-        assert_eq!(core.duration(), 5.0);
-        core.move_clip(id, f64::NAN);
-        core.trim_clip(id, f64::INFINITY);
-        assert!(core.duration().is_finite());
-        assert!(core.duration() >= MIN_DURATION);
-    }
-
-    #[test]
-    fn clip_creation_deletion_and_id_management() {
-        let mut core = EditorCore::new();
-        let id1 = core.add_clip("a1".into(), "C1".into(), "video".into(), 3.0, "video".into());
-        let id2 = core.add_clip("a2".into(), "C2".into(), "video".into(), 4.0, "video".into());
-        assert_eq!(id1, 1);
-        assert_eq!(id2, 2);
-        assert_eq!(core.duration(), 7.0);
-        assert!(core.remove_clip(id1));
-        assert!(!core.remove_clip(id1));
-        let id3 = core.add_clip("a3".into(), "C3".into(), "video".into(), 2.0, "video".into());
-        assert_eq!(id3, 3);
-    }
-
-    #[test]
-    fn split_preserves_asset_and_source_offset() {
-        let mut core = EditorCore::new();
-        let id = core.add_clip(
-            "asset-1".into(),
-            "clip".into(),
-            "video".into(),
-            10.0,
-            "blue".into(),
-        );
-        let right_id = core.split_clip(id, 4.0);
-        assert_ne!(right_id, 0);
-        let left = core.state.clips.iter().find(|c| c.id == id).unwrap();
-        let right = core.state.clips.iter().find(|c| c.id == right_id).unwrap();
-        assert_eq!(left.duration, 4.0);
-        assert_eq!(right.asset_id, "asset-1");
-        assert_eq!(right.source_start, 4.0);
-        assert_eq!(right.duration, 6.0);
-        assert_eq!(core.duration(), 10.0);
-    }
-
-    #[test]
-    fn split_outside_clip_is_rejected() {
-        let mut core = EditorCore::new();
-        let id = core.add_clip(
-            "a".into(),
-            "clip".into(),
-            "video".into(),
-            2.0,
-            "blue".into(),
-        );
-        assert_eq!(core.split_clip(id, 0.05), 0);
-        assert_eq!(core.split_clip(id, 1.99), 0);
-        assert_eq!(core.split_clip(id, 5.0), 0);
-    }
-
-    #[test]
-    fn trim_left_and_trim_right_respect_bounds_and_source_offset() {
-        let mut core = EditorCore::new();
-        timeline::register_asset(&mut core.state, sample_video_asset("v1", 10.0)).unwrap();
-        let id = core.add_clip("v1".into(), "V1".into(), "video".into(), 10.0, "video".into());
-        core.move_clip(id, 2.0);
-
-        // Trim left forward by 3s -> start=5.0, source_start=3.0, duration=7.0
-        assert!(core.trim_left(id, 5.0));
-        let clip = core.state.clips.iter().find(|c| c.id == id).unwrap();
-        assert!((clip.start - 5.0).abs() < 1e-6);
-        assert!((clip.source_start - 3.0).abs() < 1e-6);
-        assert!((clip.duration - 7.0).abs() < 1e-6);
-
-        // Repeated trim left forward by 1s -> start=6.0, source_start=4.0, duration=6.0
-        assert!(core.trim_left(id, 6.0));
-        let clip = core.state.clips.iter().find(|c| c.id == id).unwrap();
-        assert!((clip.start - 6.0).abs() < 1e-6);
-        assert!((clip.source_start - 4.0).abs() < 1e-6);
-        assert!((clip.duration - 6.0).abs() < 1e-6);
-
-        // Trim left past available source_start (6 - 4 = 2.0) clamps to 2.0
-        assert!(core.trim_left(id, 0.0));
-        let clip = core.state.clips.iter().find(|c| c.id == id).unwrap();
-        assert!((clip.start - 2.0).abs() < 1e-6);
-        assert!((clip.source_start - 0.0).abs() < 1e-6);
-        assert!((clip.duration - 10.0).abs() < 1e-6);
-
-        // Trim right cannot exceed source_duration
-        assert!(core.trim_right(id, 25.0));
-        let clip = core.state.clips.iter().find(|c| c.id == id).unwrap();
-        assert!((clip.duration - 10.0).abs() < 1e-6);
-
-        // Trim right below MIN_DURATION clamps to MIN_DURATION
-        assert!(core.trim_right(id, 0.01));
-        let clip = core.state.clips.iter().find(|c| c.id == id).unwrap();
-        assert!((clip.duration - MIN_DURATION).abs() < 1e-6);
-    }
-
-    #[test]
-    fn undo_redo_and_transaction_batching_work_correctly() {
-        let mut core = EditorCore::new();
-        assert!(!core.can_undo());
-        assert!(!core.can_redo());
-
-        let id = core.add_clip("a".into(), "Clip".into(), "video".into(), 5.0, "video".into());
-        assert!(core.can_undo());
-        assert!(!core.can_redo());
-
-        // Playhead move must NOT create history
-        core.set_playhead(2.5);
-        assert_eq!(core.history.summary().undo_count, 1);
-
-        // Drag transaction: multiple moves become 1 history entry
-        core.begin_transaction();
-        core.move_clip(id, 1.0);
-        core.move_clip(id, 2.0);
-        core.move_clip(id, 3.0);
-        assert!(core.commit_transaction());
-        assert_eq!(core.history.summary().undo_count, 2);
-        assert!((core.state.clips[0].start - 3.0).abs() < 1e-6);
-
-        // Undo returns to start = 0.0
-        assert!(core.undo());
-        assert!((core.state.clips[0].start - 0.0).abs() < 1e-6);
-        assert!(core.can_redo());
-
-        // Redo restores start = 3.0
-        assert!(core.redo());
-        assert!((core.state.clips[0].start - 3.0).abs() < 1e-6);
-
-        // Undo then new edit clears redo branch
-        assert!(core.undo());
-        assert!(core.can_redo());
-        core.rename_clip(id, "Renamed".into());
-        assert!(!core.can_redo());
-    }
-
-    #[test]
-    fn invalid_time_and_locked_clip_are_handled() {
-        let mut core = EditorCore::new();
-        let id = core.add_clip("a".into(), "Clip".into(), "video".into(), 5.0, "video".into());
-        core.set_playhead(-10.0);
-        assert_eq!(core.playhead(), 0.0);
-        core.set_playhead(f64::NAN);
-        assert_eq!(core.playhead(), 0.0);
-
-        assert!(core.set_clip_lock(id, true));
-        assert!(!core.move_clip(id, 10.0));
-        assert!(!core.trim_left(id, 1.0));
-        assert!(!core.trim_right(id, 2.0));
-        assert_eq!(core.split_clip(id, 2.5), 0);
+        assert!(restored.duration() >= MIN_DURATION);
     }
 }

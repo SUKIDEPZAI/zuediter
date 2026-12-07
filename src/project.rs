@@ -3,9 +3,9 @@ use std::collections::HashSet;
 
 use crate::history::HistorySummary;
 use crate::validation::{
-    normalize_media_type, normalize_track_type, safe_dimension, safe_duration, safe_fps,
-    safe_non_empty_name, safe_opacity, safe_optional_duration, safe_time, safe_volume,
-    CURRENT_SCHEMA_VERSION, MAX_TIME,
+    default_track_height, normalize_media_type, normalize_track_type, safe_dimension,
+    safe_duration, safe_fps, safe_non_empty_name, safe_opacity, safe_optional_duration, safe_speed,
+    safe_time, safe_track_height, safe_volume, CURRENT_SCHEMA_VERSION, MAX_TIME,
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -64,12 +64,36 @@ pub struct Track {
     pub track_type: String,
     pub name: String,
     pub order: u32,
+    #[serde(default = "default_true")]
+    pub visible: bool,
     #[serde(default)]
     pub muted: bool,
     #[serde(default)]
     pub hidden: bool,
     #[serde(default)]
     pub locked: bool,
+    #[serde(default)]
+    pub solo: bool,
+    #[serde(default = "default_height_fallback")]
+    pub height: u32,
+}
+
+fn default_height_fallback() -> u32 {
+    76
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Marker {
+    pub id: String,
+    pub time: f64,
+    pub label: String,
+    #[serde(default = "default_marker_color")]
+    pub color: String,
+}
+
+fn default_marker_color() -> String {
+    "#57c8dc".to_string()
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -87,7 +111,11 @@ pub struct Clip {
     #[serde(default)]
     pub source_start: f64,
     #[serde(default)]
+    pub source_end: Option<f64>,
+    #[serde(default)]
     pub source_duration: Option<f64>,
+    #[serde(default = "default_one")]
+    pub speed: f64,
     #[serde(default = "default_true")]
     pub visible: bool,
     #[serde(default)]
@@ -124,12 +152,18 @@ pub struct TrackWithClips {
     pub track_type: String,
     pub name: String,
     pub order: u32,
+    #[serde(default = "default_true")]
+    pub visible: bool,
     #[serde(default)]
     pub muted: bool,
     #[serde(default)]
     pub hidden: bool,
     #[serde(default)]
     pub locked: bool,
+    #[serde(default)]
+    pub solo: bool,
+    #[serde(default = "default_height_fallback")]
+    pub height: u32,
     #[serde(default)]
     pub clips: Vec<Clip>,
 }
@@ -145,6 +179,8 @@ pub struct ProjectDocument {
     pub settings: ProjectSettings,
     pub assets: Vec<AssetRecord>,
     pub tracks: Vec<TrackWithClips>,
+    #[serde(default)]
+    pub markers: Vec<Marker>,
     pub history: HistorySummary,
 }
 
@@ -207,7 +243,9 @@ pub struct ProjectState {
     pub assets: Vec<AssetRecord>,
     pub tracks: Vec<Track>,
     pub clips: Vec<Clip>,
+    pub markers: Vec<Marker>,
     pub next_id: u32,
+    pub next_track_num: u32,
     pub playhead: f64,
 }
 
@@ -234,18 +272,36 @@ impl ProjectState {
             assets: Vec::new(),
             tracks: default_tracks(),
             clips: Vec::new(),
+            markers: Vec::new(),
             next_id: 1,
+            next_track_num: 4,
             playhead: 0.0,
         }
     }
 
-    pub fn default_track_id_for_kind(&self, kind: &str) -> String {
+    pub fn default_track_id_for_kind(&self, kind: &str) -> Option<String> {
         let normalized = normalize_track_type(kind);
-        self.tracks
+        let mut matching: Vec<&Track> = self
+            .tracks
             .iter()
-            .find(|t| t.track_type == normalized)
-            .map(|t| t.id.clone())
-            .unwrap_or_else(|| "track-video-1".to_string())
+            .filter(|t| t.track_type == normalized)
+            .collect();
+        matching.sort_by_key(|t| t.order);
+        if let Some(first) = matching.first() {
+            return Some(first.id.clone());
+        }
+        if normalized == "image" || normalized == "overlay" {
+            let mut video_tracks: Vec<&Track> = self
+                .tracks
+                .iter()
+                .filter(|t| t.track_type == "video")
+                .collect();
+            video_tracks.sort_by_key(|t| t.order);
+            if let Some(v) = video_tracks.first() {
+                return Some(v.id.clone());
+            }
+        }
+        None
     }
 
     pub fn sanitize_settings(&mut self) {
@@ -255,9 +311,18 @@ impl ProjectState {
         self.settings.background = safe_non_empty_name(&self.settings.background, "#000000");
     }
 
+    pub fn normalize_track_orders(&mut self) {
+        self.tracks.sort_by_key(|t| t.order);
+        for (idx, track) in self.tracks.iter_mut().enumerate() {
+            track.order = idx as u32;
+        }
+    }
+
     pub fn to_document(&self, history: HistorySummary) -> ProjectDocument {
-        let tracks = self
-            .tracks
+        let mut sorted_tracks = self.tracks.clone();
+        sorted_tracks.sort_by_key(|t| t.order);
+
+        let tracks = sorted_tracks
             .iter()
             .map(|t| {
                 let mut clips: Vec<Clip> = self
@@ -277,9 +342,12 @@ impl ProjectState {
                     track_type: t.track_type.clone(),
                     name: t.name.clone(),
                     order: t.order,
+                    visible: t.visible && !t.hidden,
                     muted: t.muted,
-                    hidden: t.hidden,
+                    hidden: !t.visible || t.hidden,
                     locked: t.locked,
+                    solo: t.solo,
+                    height: t.height,
                     clips,
                 }
             })
@@ -294,6 +362,7 @@ impl ProjectState {
             settings: self.settings.clone(),
             assets: self.assets.clone(),
             tracks,
+            markers: self.markers.clone(),
             history,
         }
     }
@@ -346,20 +415,34 @@ impl ProjectState {
         }
 
         if !doc.tracks.is_empty() {
-            state.tracks = doc
-                .tracks
-                .iter()
-                .map(|t| Track {
-                    id: safe_non_empty_name(&t.id, "track-video-1"),
-                    track_type: normalize_track_type(&t.track_type),
+            let mut seen_track_ids = HashSet::new();
+            let mut parsed_tracks = Vec::new();
+            for t in &doc.tracks {
+                let id = safe_non_empty_name(&t.id, "track-video-1");
+                if !seen_track_ids.insert(id.clone()) {
+                    continue;
+                }
+                let track_type = normalize_track_type(&t.track_type);
+                let visible = t.visible && !t.hidden;
+                parsed_tracks.push(Track {
+                    id,
+                    track_type: track_type.clone(),
                     name: safe_non_empty_name(&t.name, "Track"),
                     order: t.order,
+                    visible,
                     muted: t.muted,
-                    hidden: t.hidden,
+                    hidden: !visible,
                     locked: t.locked,
-                })
-                .collect();
+                    solo: t.solo,
+                    height: safe_track_height(t.height, &track_type),
+                });
+            }
+            if !parsed_tracks.is_empty() {
+                state.tracks = parsed_tracks;
+                state.normalize_track_orders();
+            }
         }
+        state.next_track_num = (state.tracks.len() as u32).saturating_add(1).max(4);
 
         let valid_track_ids: HashSet<String> = state.tracks.iter().map(|t| t.id.clone()).collect();
         let mut seen_clip_ids = HashSet::new();
@@ -374,7 +457,9 @@ impl ProjectState {
                     clip.track_id = if valid_track_ids.contains(&track.id) {
                         track.id.clone()
                     } else {
-                        state.default_track_id_for_kind(&clip.kind)
+                        state
+                            .default_track_id_for_kind(&clip.kind)
+                            .unwrap_or_else(|| state.tracks[0].id.clone())
                     };
                 }
                 clip.name = safe_non_empty_name(&clip.name, "Clip");
@@ -382,6 +467,8 @@ impl ProjectState {
                 clip.source_start = safe_time(clip.source_start);
                 clip.source_duration = safe_optional_duration(clip.source_duration);
                 clip.duration = safe_duration(clip.duration).min(MAX_TIME - clip.start);
+                clip.speed = safe_speed(clip.speed);
+                clip.source_end = Some(clip.source_start + clip.duration * clip.speed);
                 clip.volume = safe_volume(clip.volume);
                 clip.opacity = safe_opacity(clip.opacity);
                 if clip.id == 0 || !seen_clip_ids.insert(clip.id) {
@@ -393,6 +480,18 @@ impl ProjectState {
                 }
                 state.clips.push(clip);
             }
+        }
+
+        for m in doc.markers {
+            if m.id.trim().is_empty() {
+                continue;
+            }
+            state.markers.push(Marker {
+                id: m.id,
+                time: safe_time(m.time),
+                label: safe_non_empty_name(&m.label, "Marker"),
+                color: safe_non_empty_name(&m.color, "#57c8dc"),
+            });
         }
 
         state.next_id = max_id.saturating_add(1).max(1);
@@ -458,17 +557,22 @@ impl ProjectState {
                 max_id = max_id.max(c.id);
                 c.id
             };
+            let track_id = state
+                .default_track_id_for_kind(&kind)
+                .unwrap_or_else(|| "track-video-1".to_string());
             state.clips.push(Clip {
                 id,
                 asset_id: c.asset_id,
-                track_id: state.default_track_id_for_kind(&kind),
+                track_id,
                 name: safe_non_empty_name(&c.name, "Clip"),
                 kind: kind.clone(),
                 media_type,
                 start,
                 duration,
                 source_start,
+                source_end: Some(source_start + duration),
                 source_duration: None,
+                speed: 1.0,
                 visible: true,
                 locked: false,
                 volume: 1.0,
@@ -515,27 +619,36 @@ pub fn default_tracks() -> Vec<Track> {
             track_type: "video".to_string(),
             name: "Video 1".to_string(),
             order: 0,
+            visible: true,
             muted: false,
             hidden: false,
             locked: false,
+            solo: false,
+            height: default_track_height("video"),
         },
         Track {
             id: "track-audio-1".to_string(),
             track_type: "audio".to_string(),
             name: "Âm thanh 1".to_string(),
             order: 1,
+            visible: true,
             muted: false,
             hidden: false,
             locked: false,
+            solo: false,
+            height: default_track_height("audio"),
         },
         Track {
             id: "track-text-1".to_string(),
             track_type: "text".to_string(),
             name: "Văn bản 1".to_string(),
             order: 2,
+            visible: true,
             muted: false,
             hidden: false,
             locked: false,
+            solo: false,
+            height: default_track_height("text"),
         },
     ]
 }

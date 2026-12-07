@@ -2,14 +2,22 @@
 <html lang="vi">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0b0d12">
-  <title>BK edit — Trình chỉnh sửa video</title>
-  <link rel="stylesheet" href="./styles.css">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <meta name="theme-color" content="#0a0c10">
+  <title>BK edit — Trình chỉnh sửa video chuyên nghiệp</title>
+  <link rel="stylesheet" href="./styles/base.css">
+  <link rel="stylesheet" href="./styles/layout.css">
+  <link rel="stylesheet" href="./styles/toolbar.css">
+  <link rel="stylesheet" href="./styles/sidebar.css">
+  <link rel="stylesheet" href="./styles/preview.css">
+  <link rel="stylesheet" href="./styles/inspector.css">
+  <link rel="stylesheet" href="./styles/timeline.css">
+  <link rel="stylesheet" href="./styles/responsive.css">
 </head>
 <body>
   <div class="app-shell">
     <header class="topbar">
+      <button class="btn btn-quiet mobile-only-btn" id="mobileSidebarBtn" title="Mở thư viện">☰</button>
       <div class="brand"><div class="brand-mark">BK</div><span>BK <span class="brand-light">edit</span></span></div>
       <div class="project-name">
         <input id="projectNameInput" class="project-name-input" type="text" value="Dự án chưa đặt tên" aria-label="Tên dự án">
@@ -18,28 +26,38 @@
       <div class="top-actions">
         <button class="btn btn-quiet" id="undoBtn" title="Hoàn tác (Ctrl+Z)" disabled>↶</button>
         <button class="btn btn-quiet" id="redoBtn" title="Làm lại (Ctrl+Y)" disabled>↷</button>
-        <button class="btn btn-outline" id="projectsBtn" title="Mở hoặc quản lý dự án đã lưu">Dự án</button>
-        <button class="btn btn-outline" id="saveBtn" title="Lưu dự án vào trình duyệt">Lưu</button>
-        <button class="btn btn-outline" id="exportProjBtn" title="Xuất gói dự án .bkproj">Xuất .bkproj</button>
+        <button class="btn btn-outline hide-mobile" id="projectsBtn" title="Mở hoặc quản lý dự án">Dự án</button>
+        <button class="btn btn-outline hide-mobile" id="saveBtn" title="Lưu dự án vào trình duyệt">Lưu</button>
+        <button class="btn btn-outline hide-mobile" id="exportProjBtn" title="Xuất gói .bkproj">Xuất .bkproj</button>
+        <button class="btn btn-quiet mobile-only-btn" id="mobileInspectorBtn" title="Thuộc tính">⚙</button>
         <button class="btn btn-primary" id="exportBtn"><span>↥</span> Xuất video</button>
       </div>
     </header>
 
     <main class="workspace">
-      <aside class="sidebar">
+      <aside class="sidebar" id="sidebarPane">
         <div class="side-tabs">
-          <button class="side-tab active" data-panel="media"><span>▧</span>Media</button>
-          <button class="side-tab" data-panel="audio"><span>♫</span>Âm thanh</button>
-          <button class="side-tab" data-panel="text"><span>T</span>Văn bản</button>
-          <button class="side-tab" data-panel="effects"><span>✧</span>Hiệu ứng</button>
-          <button class="side-tab" data-panel="filters"><span>◐</span>Bộ lọc</button>
+          <button class="side-tab active" data-panel="media" title="Thư viện Media"><span>▧</span>Media</button>
+          <button class="side-tab" data-panel="audio" title="Âm thanh"><span>♫</span>Âm thanh</button>
+          <button class="side-tab" data-panel="text" title="Văn bản"><span>T</span>Văn bản</button>
+          <button class="side-tab" data-panel="subtitle" title="Phụ đề"><span>CC</span>Phụ đề</button>
+          <button class="side-tab" data-panel="overlay" title="Lớp phủ"><span>◫</span>Lớp phủ</button>
+          <button class="side-tab" data-panel="effect" title="Hiệu ứng"><span>✧</span>Hiệu ứng</button>
         </div>
         <section class="asset-panel">
-          <div class="panel-heading"><div><h2 id="assetTitle">Thư viện media</h2><p>Quản lý tài nguyên dự án</p></div><button class="icon-btn" id="importBtn" title="Nhập media">＋</button></div>
+          <div class="panel-heading">
+            <div><h2 id="assetTitle">Thư viện media</h2><p id="assetSubtitle">Quản lý tài nguyên dự án</p></div>
+            <button class="icon-btn" id="importBtn" title="Nhập media">＋</button>
+          </div>
+          <input type="search" id="assetSearch" class="search-box" placeholder="Tìm theo tên tệp...">
+          <div class="quick-create-panel" id="quickCreatePanel" hidden>
+            <label id="quickCreateLabel">Nội dung clip</label>
+            <input type="text" id="quickCreateInput" placeholder="Nhập tiêu đề / nội dung...">
+            <button class="btn btn-primary btn-small" id="quickCreateBtn">＋ Thêm vào Timeline</button>
+          </div>
           <div class="import-card" id="dropZone">
-            <div class="upload-icon">↑</div>
-            <strong>Kéo thả tệp vào đây</strong>
-            <span>hoặc chọn từ máy tính</span>
+            <strong>Kéo thả video, âm thanh, ảnh</strong>
+            <span>hoặc chọn tệp từ thiết bị</span>
             <button class="btn btn-primary btn-small" id="chooseFiles">Nhập media</button>
             <small>MP4, WebM, MOV, MP3, WAV, PNG, JPG</small>
           </div>
@@ -49,49 +67,112 @@
       </aside>
 
       <section class="center-stage">
-        <div class="preview-header"><div><span class="live-dot"></span> BẢN XEM TRƯỚC</div><div class="preview-quality" id="exportProgressBadge">Tự động</div></div>
+        <div class="preview-header">
+          <div><span class="live-dot"></span> BẢN XEM TRƯỚC</div>
+          <div class="preview-header-controls">
+            <select id="aspectSelect" class="aspect-select" title="Tỷ lệ khung hình">
+              <option value="16/9">16:9</option>
+              <option value="9/16">9:16</option>
+              <option value="1/1">1:1</option>
+              <option value="4/5">4:5</option>
+            </select>
+            <div class="preview-quality" id="exportProgressBadge">Tự động</div>
+          </div>
+        </div>
         <div class="preview-area">
           <div class="preview-frame" id="previewFrame">
             <video id="previewVideo" playsinline></video>
             <img id="previewImage" alt="">
             <div class="preview-placeholder" id="previewPlaceholder"><div class="placeholder-mark">BK</div><strong>Khung hình xem trước</strong><span>Nhập video hoặc hình ảnh để bắt đầu sáng tạo</span></div>
-            <div class="text-overlay" id="textOverlay"></div>
           </div>
         </div>
         <div class="transport">
           <div class="timecode"><b id="currentTime">00:00</b><span> / </span><span id="totalTime">00:00</span></div>
-          <div class="transport-controls"><button id="prevBtn" title="Về đầu">|◀</button><button class="play-btn" id="playBtn">▶</button><button id="nextBtn" title="Đến cuối">▶|</button></div>
-          <div class="preview-options"><button id="muteBtn" title="Tắt/Bật tiếng">◖))</button><button id="fullscreenBtn" title="Toàn màn hình">⛶</button></div>
-        </div>
-        <div class="inspector">
-          <div class="inspector-title">THUỘC TÍNH</div>
-          <div class="inspector-content" id="inspectorContent"><div class="inspector-empty">Chọn một clip trên timeline để chỉnh sửa thuộc tính.</div></div>
+          <div class="transport-controls">
+            <button id="prevBtn" title="Về đầu">|◀</button>
+            <button id="prevFrameBtn" title="Lùi 1 frame">◀</button>
+            <button class="play-btn" id="playBtn" title="Phát / Tạm dừng (Space)">▶</button>
+            <button id="nextFrameBtn" title="Tiến 1 frame">▶</button>
+            <button id="nextBtn" title="Đến cuối">▶|</button>
+          </div>
+          <div class="preview-options">
+            <button id="muteBtn" title="Tắt/Bật tiếng">◖))</button>
+            <button id="fullscreenBtn" title="Toàn màn hình">⛶</button>
+          </div>
         </div>
       </section>
+
+      <aside class="inspector-pane" id="inspectorPane">
+        <div class="inspector-header">
+          <span>THUỘC TÍNH</span>
+          <button class="btn btn-quiet inspector-close-mobile" id="closeInspectorMobile">✕</button>
+        </div>
+        <div class="inspector-content" id="inspectorContent">
+          <div class="inspector-empty">Chọn một clip trên timeline để chỉnh sửa thuộc tính.</div>
+        </div>
+      </aside>
     </main>
 
     <section class="timeline-section">
       <div class="timeline-toolbar">
-        <div class="timeline-label">TIMELINE <span class="timeline-badge">MULTI-TRACK</span></div>
-        <div class="edit-tools"><button id="splitBtn" title="Tách tại vị trí phát">✂ Tách</button><button id="deleteBtn" title="Xóa clip">⌫ Xóa</button><span class="tool-separator"></span><button id="zoomOut">−</button><input id="zoomRange" type="range" min="35" max="130" value="70"><button id="zoomIn">＋</button></div>
+        <div class="timeline-label">TIMELINE <span class="timeline-badge">DYNAMIC TRACKS</span></div>
+        <select id="addTrackSelect" class="tool-select" title="Loại track mới">
+          <option value="video">+ Video Track</option>
+          <option value="audio">+ Audio Track</option>
+          <option value="image">+ Image Track</option>
+          <option value="text">+ Text Track</option>
+          <option value="subtitle">+ Subtitle Track</option>
+          <option value="overlay">+ Overlay Track</option>
+          <option value="effect">+ Effect Track</option>
+        </select>
+        <button class="tool-btn" id="addTrackBtn" title="Thêm track mới">＋ Track</button>
+
+        <div class="edit-tools">
+          <button class="tool-btn" id="splitBtn" title="Tách tại đầu phát (S)">✂ Tách</button>
+          <button class="tool-btn" id="deleteBtn" title="Xóa clip">⌫ Xóa</button>
+          <button class="tool-btn" id="rippleDeleteBtn" title="Ripple Delete (xóa & dồn)">⇇ Ripple Xóa</button>
+          <button class="tool-btn" id="rippleTrimBtn" title="Bật/tắt Ripple Trim">⇄ Ripple Trim</button>
+          <select id="rippleScopeSelect" class="tool-select" title="Phạm vi Ripple">
+            <option value="track">Scope: Track</option>
+            <option value="linked">Scope: Linked</option>
+            <option value="all">Scope: All</option>
+          </select>
+          <span class="tool-separator"></span>
+          <button class="tool-btn active" id="snapBtn" title="Bật/tắt Magnetic Snap">🧲 Snap</button>
+          <button class="tool-btn active" id="autoScrollBtn" title="Tự cuộn theo đầu phát">⇄ Auto</button>
+          <button class="tool-btn" id="markerBtn" title="Đặt Marker tại đầu phát">⚑ Marker</button>
+          <span class="tool-separator"></span>
+          <button class="tool-btn" id="fitZoomBtn" title="Thu gọn vừa màn hình">Fit</button>
+          <button class="tool-btn" id="zoomOut">−</button>
+          <input id="zoomRange" type="range" min="20" max="220" value="70">
+          <button class="tool-btn" id="zoomIn">＋</button>
+        </div>
       </div>
+
       <div class="timeline-scroll" id="timelineScroll">
-        <div class="timeline-ruler" id="timelineRuler"><div class="ruler-spacer"></div><div class="ruler-marks" id="rulerMarks"></div></div>
-        <div class="tracks" id="tracks">
-          <div class="track-labels">
-            <div class="track-label"><span class="track-icon purple">▣</span><span>Video 1</span><button>◉</button></div>
-            <div class="track-label"><span class="track-icon blue">♫</span><span>Âm thanh 1</span><button>◉</button></div>
-            <div class="track-label"><span class="track-icon orange">T</span><span>Văn bản 1</span><button>◉</button></div>
+        <div class="timeline-ruler" id="timelineRuler">
+          <div class="ruler-spacer"><span>TRACKS</span><span id="trackCountBadge">3</span></div>
+          <div class="ruler-track" id="rulerTrack">
+            <canvas class="ruler-canvas" id="rulerCanvas"></canvas>
           </div>
+        </div>
+        <div class="tracks" id="tracks">
+          <div class="track-labels" id="trackLabels"></div>
           <div class="track-lanes" id="trackLanes">
-            <div class="lane" data-kind="video"></div><div class="lane" data-kind="audio"></div><div class="lane" data-kind="text"></div>
             <div class="playhead-line" id="playheadLine"><div class="playhead-handle"></div></div>
+            <div class="snap-guide-line" id="snapGuideLine" hidden></div>
           </div>
         </div>
       </div>
-      <div class="timeline-footer"><span><span class="status-dot"></span> BK edit · Giai đoạn 1</span><span>Kéo clip để sắp xếp · Kéo mép clip để cắt · Chọn clip để chỉnh sửa</span></div>
+
+      <div class="timeline-footer">
+        <span><span class="status-dot"></span> BK edit · Giai đoạn 2</span>
+        <span>Chuột phải clip/track để mở menu · Ctrl+Cuộn để zoom · Shift+Cuộn để cuộn ngang</span>
+      </div>
     </section>
   </div>
+
+  <div class="trim-tooltip" id="trimTooltip" hidden></div>
 
   <div class="modal-backdrop" id="projectsModal" hidden>
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="projectsModalTitle">
