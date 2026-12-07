@@ -90,6 +90,7 @@
 }
 
 .preview-text-box {
+  pointer-events: auto;
   position: absolute;
   border: 1.5px dashed var(--accent);
   cursor: move;
@@ -179,4 +180,11 @@
   margin-left: auto;
   display: flex;
   gap: 10px;
+}
+
+#textInteractionOverlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
 }

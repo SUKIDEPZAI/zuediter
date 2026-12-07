@@ -1,4 +1,4 @@
-import init, { EditorCore } from "./pkg/bk_edit_core.js";
+import { JsEditorCore } from "./js/core/fallback-core.js";
 import { StateManager } from "./js/core/state-manager.js";
 import { ProjectManager } from "./js/core/project-manager.js";
 import { AssetManager } from "./js/media/asset-manager.js";
@@ -532,6 +532,17 @@ function switchPanel(button) {
   renderAssets();
 }
 
+async function loadCoreEngine() {
+  try {
+    const wasmMod = await import("./pkg/bk_edit_core.js");
+    await wasmMod.default();
+    return { core: new wasmMod.EditorCore(), mode: "wasm" };
+  } catch (err) {
+    console.warn("WASM pkg/bk_edit_core.js unavailable, using JsEditorCore fallback:", err);
+    return { core: new JsEditorCore(), mode: "js-fallback" };
+  }
+}
+
 async function boot() {
   themeManager = new ThemeManager({
     onChange: (theme) => {
@@ -541,8 +552,19 @@ async function boot() {
   });
   updateThemeButtonUI(themeManager.init());
 
-  await init();
-  const core = new EditorCore();
+  // Bind theme and panel navigation immediately so UI is interactive even during/after core load
+  $("themeToggleBtn").onclick = () => {
+    const next = themeManager.toggleTheme();
+    toast(next === "dark" ? "Đã chuyển sang nền Tối (Dark)" : "Đã chuyển sang nền Sáng (Light)");
+  };
+  $("mobileSidebarBtn").onclick = () => $("sidebarPane").classList.toggle("mobile-open");
+  $("mobileInspectorBtn").onclick = () => $("inspectorPane").classList.toggle("mobile-open");
+  $("closeInspectorMobile").onclick = () => $("inspectorPane").classList.remove("mobile-open");
+  document.querySelectorAll(".side-tab").forEach((button) => {
+    button.onclick = () => switchPanel(button);
+  });
+
+  const { core, mode } = await loadCoreEngine();
   core.reset_project(crypto.randomUUID(), "Dự án chưa đặt tên", new Date().toISOString());
 
   const storage = new ProjectStorage();
@@ -647,11 +669,6 @@ async function boot() {
       projectManager.scheduleAutoSave();
     }
   });
-
-  $("themeToggleBtn").onclick = () => {
-    const next = themeManager.toggleTheme();
-    toast(next === "dark" ? "Đã chuyển sang nền Tối (Dark)" : "Đã chuyển sang nền Sáng (Light)");
-  };
 
   $("fileInput").addEventListener("change", (event) => {
     importMediaFiles([...event.target.files]);
@@ -824,14 +841,6 @@ async function boot() {
   };
   $("exportBtn").onclick = handleExportVideo;
 
-  $("mobileSidebarBtn").onclick = () => $("sidebarPane").classList.toggle("mobile-open");
-  $("mobileInspectorBtn").onclick = () => $("inspectorPane").classList.toggle("mobile-open");
-  $("closeInspectorMobile").onclick = () => $("inspectorPane").classList.remove("mobile-open");
-
-  document.querySelectorAll(".side-tab").forEach((button) => {
-    button.onclick = () => switchPanel(button);
-  });
-
   window.addEventListener("keydown", (event) => {
     const isTyping = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName);
     if (isTyping) return;
@@ -865,7 +874,12 @@ async function boot() {
     projectManager?.flushAutoSave();
   });
 
-  const restored = await projectManager.restoreLastProject();
+  let restored = null;
+  try {
+    restored = await projectManager.restoreLastProject();
+  } catch (err) {
+    console.warn("Could not restore last project:", err);
+  }
   if (restored?.missingAssetIds?.length) {
     toast(`Đã khôi phục dự án; thiếu ${restored.missingAssetIds.length} media cần liên kết lại.`);
   } else {
@@ -875,6 +889,9 @@ async function boot() {
     inspectorPanel.render();
     syncAllPlaybackMedia();
     updateHistoryButtons();
+  }
+  if (mode === "js-fallback") {
+    toast("Đang chạy chế độ JS dự phòng (chưa có WASM pkg/).");
   }
 }
 

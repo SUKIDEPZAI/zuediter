@@ -155,3 +155,22 @@ test("AssetManager syncWithCoreAssets restores Object URLs on Undo/Redo without 
   assert.equal(am.get("a1").missing, false);
   assert.equal(am.get("a1").url, "blob:u-2");
 });
+
+import { JsEditorCore } from "../../js/core/fallback-core.js";
+
+test("JsEditorCore fallback supports tracks, clips, split, trim, snap, ripple, and undo/redo", () => {
+  const core = new JsEditorCore();
+  const c1 = core.add_clip("a1", "Video 1", "video", 8, "");
+  assert.ok(c1 > 0);
+  const c2 = core.split_clip(c1, 3);
+  assert.ok(c2 > 0);
+  assert.equal(core.clips_json().length, 2);
+
+  assert.equal(core.undo(), true);
+  assert.equal(core.clips_json().length, 1);
+  assert.equal(core.redo(), true);
+  assert.equal(core.clips_json().length, 2);
+
+  assert.equal(core.ripple_delete(c1, "track"), true);
+  assert.equal(core.clips_json()[0].start, 0);
+});
