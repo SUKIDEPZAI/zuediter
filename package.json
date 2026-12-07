@@ -1,0 +1,10 @@
+{
+  "name": "bk-edit",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "node --check app.js",
+    "test": "node --test tests/javascript/*.test.mjs"
+  }
+}
