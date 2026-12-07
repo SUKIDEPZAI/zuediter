@@ -1,0 +1,16 @@
+{
+  "name": "Zú Editer – AI Video Editing Studio",
+  "short_name": "Zú Editer",
+  "description": "Trình chỉnh sửa video thông minh chạy trên trình duyệt với Rust/WebAssembly và AI Studio.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#080D16",
+  "theme_color": "#087FCE",
+  "icons": [
+    {
+      "src": "./assets/zu-editer-logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

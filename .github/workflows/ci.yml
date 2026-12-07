@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "phase-1/*", "phase-2/*", "phase-3/*", "phase-4/*"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+jobs:
+  rust-and-wasm:
+    name: Rust, WASM & JavaScript Checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable with wasm32 target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: rustfmt, clippy
+
+      - name: Cache Cargo dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/
+            ~/.cargo/git/
+            target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.toml') }}
+
+      - name: Check Rust formatting
+        run: cargo fmt --check
+
+      - name: Run Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Run Rust unit tests
+        run: cargo test
+
+      - name: Install wasm-pack
+        run: |
+          if ! command -v wasm-pack >/dev/null 2>&1; then
+            cargo install wasm-pack --locked
+          fi
+
+      - name: Build WebAssembly package
+        run: wasm-pack build --release --target web --out-dir pkg
+
+      - name: Verify WASM output exists
+        run: |
+          test -f pkg/bk_edit_core.js
+          test -f pkg/bk_edit_core_bg.wasm
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Check JavaScript syntax
+        run: |
+          node --check app.js
+          for f in $(find js -name '*.js'); do node --check "$f"; done
+
+      - name: Run JavaScript unit & performance tests
+        run: npm test

@@ -1,9 +1,9 @@
-export const THEME_STORAGE_KEY = "bk-edit-theme";
+export const THEME_STORAGE_KEY = "zu-editer-theme";
 export const VALID_THEMES = new Set(["dark", "light"]);
 
 const THEME_COLORS = {
-  dark: "#08090c",
-  light: "#f4f5f8",
+  dark: "#080D16",
+  light: "#F2F7FC",
 };
 
 export class ThemeManager {
@@ -49,14 +49,12 @@ export class ThemeManager {
   savePreference(theme) {
     try {
       this.storage?.setItem(THEME_STORAGE_KEY, theme);
-    } catch {
-      // Ignore storage errors in restricted environments
-    }
+    } catch {}
   }
 
   restorePreference() {
     try {
-      const saved = this.storage?.getItem(THEME_STORAGE_KEY);
+      const saved = this.storage?.getItem(THEME_STORAGE_KEY) || this.storage?.getItem("bk-edit-theme");
       this.theme = VALID_THEMES.has(saved) ? saved : "dark";
     } catch {
       this.theme = "dark";

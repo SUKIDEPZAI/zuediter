@@ -1,30 +1,25 @@
-# BK edit — Rust + WebAssembly Video Editor (Giai đoạn 3)
+# Zú Editer – AI Video Editing Studio (Giai đoạn 4)
 
-BK edit là trình chỉnh sửa video chạy trực tiếp trên trình duyệt (PC & Android Chrome), sử dụng **Rust/WebAssembly** cho lõi dự án & tính toán timeline và **HTML5/CSS3/ES Modules + Canvas/WebGL2 + Web Audio API + IndexedDB** cho giao diện và xử lý media.
+**Zú Editer** là trình chỉnh sửa video thông minh chạy trực tiếp trên trình duyệt (PC & Android Chrome), phát triển bằng **Rust/WebAssembly**, **HTML5/CSS3/ES Modules**, **Canvas/WebGL2**, **Web Audio API** và **IndexedDB**, với giao diện **Ocean Blue** (Dark mặc định & Light Theme).
 
-## Tính năng Giai đoạn 3
-- **Core Stability (Giai đoạn 0)**: sửa lỗi borrow E0502 (`rename_clip`), sửa lỗi self-snap ở `snap.rs`, bảo vệ `remove_track` khi track khóa, bảo vệ `unregister_asset`, đồng bộ Blob khi Undo/Redo (`sessionBlobs`), `flushAutoSave()` trước khi chuyển/đóng dự án, giữ FPS & background khi đổi tỷ lệ khung hình, `cancelTransaction()` khi `pointercancel`/`Escape`, không gán giả duration 5s khi lỗi metadata, sửa `setPointerCapture` trước selection và fallback export khi tab ẩn.
-- **Text Editor Pro**: tạo/sửa văn bản Unicode tiếng Việt nhiều dòng, tùy chỉnh font, cỡ chữ, màu sắc, căn lề, viền, đổ bóng, phát sáng, nền hộp, kéo trực tiếp trên Preview và lưu vào Project Model.
-- **Keyframe Animation Engine**: keyframe cho `positionX`, `positionY`, `scaleX`, `scaleY`, `rotation`, `opacity`, `volume`, `blur` với easing (`linear`, `easeIn`, `easeOut`, `easeInOut`, `cubicBezier`), marker kim cương trên timeline và tích hợp Undo/Redo.
-- **Color Grading & Filter Presets**: 12 thông số chỉnh màu, 10 preset độc lập, cường độ filter, so sánh Before/After, shader WebGL2/WebGL với fallback 2D Canvas.
-- **Effects & Transition Engine**: Effect Stack (Blur, Shake, Zoom In/Out, Rotation, Glow, Vignette, Grain, Glitch, Flash, RGB Split) và 10 chuyển cảnh (`fade`, `dissolve`, `crossfade`, `slide*`, `zoom`, `wipe`, `flash`).
-- **Audio Studio**: Web Audio API multi-track (`GainNode`, `StereoPannerNode`, 3-band EQ `BiquadFilterNode`, `DynamicsCompressorNode`), Fade In/Out, Volume Keyframes, Mute/Solo đồng bộ playhead.
-- **Theme System (Dark mặc định & Light)**: chuyển đổi tức thì giữa Dark và Light toàn ứng dụng qua `ThemeManager` (`localStorage: bk-edit-theme`), độc lập hoàn toàn với màu nền video dự án.
-- **Unified Render Pipeline**: Preview và Export dùng chung chuỗi xử lý Transform → Color → Effects → Transition → Text Composite.
+## Tính năng nổi bật
+- **Lõi Timeline & Dự án (Rust/WASM + JS Fallback)**: Dynamic Multi-Track, Trim 2 đầu, Split, Magnetic Snap, Ripple Editing, Keyframe Animation, Undo/Redo, IndexedDB Auto-Save & `.bkproj`.
+- **Chỉnh sửa nâng cao**: Text Editor Pro (Unicode Tiếng Việt), Color Grading 12 thông số + 10 bộ lọc (WebGL2 + 2D fallback), Effect Stack 12 hiệu ứng, 10 Transition chuyển cảnh, Audio Studio (Gain, Fade, Pan, 3-band EQ).
+- **AI Studio (10 công cụ)**:
+  - **Chạy Local (Offline, không cần API Key)**: AI Scene Detection (Canvas frame difference), AI Smart Cut (Waveform silence detection), AI Object Tracking (Canvas SAD patch correlation), AI Color Assistant (Pixel luminance/contrast/white-balance analysis), AI Background Removal (Chroma Key), AI Auto-Edit & Assistant (Local intent rules), Browser SpeechSynthesis & Web Speech Dictation.
+  - **Kết nối API ngoài (tùy chọn người dùng tự cấu hình Key)**: Whisper STT API (Auto Captions), LibreTranslate / LLM Translation, OpenAI TTS API (tạo audio asset), OpenAI-compatible LLM (Assistant & Auto-Edit), External Vision Segmentation API.
 
-## Giới hạn cần biết
-- Export WebM hiện xuất **1 clip video đang chọn** (video-only, chưa mux âm thanh và chưa render ghép toàn bộ timeline nhiều track vào một tệp xuất).
+## Bảo mật API Key
+- Zú Editer không hardcode hoặc lưu API Key vào mã nguồn hay tệp dự án `.bkproj`.
+- Khi nhập API Key trong **AI Settings**, key được lưu cục bộ trong `localStorage` của trình duyệt hiện tại và có nút xóa bất cứ lúc nào.
 
-## Cài đặt, Build & Kiểm thử
+## Kiểm thử & Chạy cục bộ
 
 ```bash
 rustup target add wasm32-unknown-unknown
 cargo install wasm-pack --locked
-cargo generate-lockfile
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
 wasm-pack build --release --target web --out-dir pkg
+cargo test
 node --check app.js
 npm test
 python3 -m http.server 8080

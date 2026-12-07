@@ -45,7 +45,7 @@ test("ThemeManager defaults to dark, persists light/dark, and updates DOM attrib
   assert.equal(tm.getTheme(), "light");
   assert.equal(store.get(THEME_STORAGE_KEY), "light");
   assert.equal(attrTheme, "light");
-  assert.equal(metaColor, "#f4f5f8");
+  assert.equal(metaColor, "#F2F7FC");
 
   // Reload simulation
   const tm2 = new ThemeManager({ storage: mockStorage, doc: mockDoc });

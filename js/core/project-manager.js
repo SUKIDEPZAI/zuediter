@@ -159,7 +159,7 @@ export class ProjectManager {
     const zipBytes = createZip(entries);
     return {
       blob: new Blob([zipBytes], { type: "application/zip" }),
-      filename: `${sanitizeFilename(projectDoc.name || "bk-edit-project")}.bkproj`,
+      filename: `${sanitizeFilename(projectDoc.name || "zu-editer-project")}.bkproj`,
       includedMediaCount: entries.length - 1,
       totalAssetsCount: (projectDoc.assets || []).length,
     };
@@ -222,5 +222,5 @@ export class ProjectManager {
 }
 
 function sanitizeFilename(name) {
-  return name.replace(/[^a-zA-Z0-9_\-\u00C0-\u024F\u1E00-\u1EFF]+/g, "-").replace(/^-+|-+$/g, "") || "bk-edit-project";
+  return name.replace(/[^a-zA-Z0-9_\-\u00C0-\u024F\u1E00-\u1EFF]+/g, "-").replace(/^-+|-+$/g, "") || "zu-editer-project";
 }

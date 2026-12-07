@@ -38,7 +38,7 @@
 }
 
 .side-tab.active {
-  color: #c2b6ff;
+  color: var(--accent-hover);
   background: var(--accent-soft);
 }
 
@@ -72,7 +72,7 @@
 .icon-btn {
   border: 1px solid var(--border-strong);
   background: var(--surface-2);
-  color: #c2b6ff;
+  color: var(--accent-hover);
   border-radius: var(--radius-sm);
   width: 28px;
   height: 28px;
@@ -226,7 +226,7 @@
   background: var(--surface-3);
   display: grid;
   place-items: center;
-  color: #a99cff;
+  color: var(--accent);
   font-size: 20px;
   overflow: hidden;
 }

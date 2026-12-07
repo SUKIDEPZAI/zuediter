@@ -1,0 +1,5 @@
+/target/
+/pkg/
+/site/
+node_modules/
+.DS_Store

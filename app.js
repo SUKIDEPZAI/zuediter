@@ -14,6 +14,9 @@ import { formatTimecode } from "./js/timeline/virtual-renderer.js";
 import { ContextMenu } from "./js/ui/context-menu.js";
 import { ThemeManager } from "./js/ui/theme-manager.js";
 import { InspectorPanel } from "./js/ui/inspector-panel.js";
+import { AIJobManager } from "./js/ai/ai-job-manager.js";
+import { AIProviderManager } from "./js/ai/ai-provider-manager.js";
+import { AIStudioPanel } from "./js/ui/ai-studio.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -30,6 +33,9 @@ let timelineEngine = null;
 let contextMenu = null;
 let themeManager = null;
 let inspectorPanel = null;
+let aiJobManager = null;
+let aiProviderManager = null;
+let aiStudioPanel = null;
 
 let playing = false;
 let rafId = 0;
@@ -430,7 +436,7 @@ async function handleExportVideo() {
         if (badge) badge.textContent = text;
       },
     });
-    downloadBlob(result.blob, `bk-edit-${clip.id}.webm`);
+    downloadBlob(result.blob, `zu-editer-${clip.id}.webm`);
     toast(`Xuất WebM hoàn tất (${result.width}x${result.height}, không gồm âm thanh).`);
   } catch (error) {
     if (error?.name === "AbortError") toast("Đã hủy xuất video.");
@@ -512,6 +518,7 @@ function switchPanel(button) {
 
   const titles = {
     media: ["Thư viện media", "Quản lý video, ảnh, âm thanh"],
+    ai: ["AI Studio", "Công cụ AI thông minh của Zú Editer"],
     audio: ["Âm thanh", "Lọc và quản lý audio clips"],
     text: ["Văn bản", "Thêm clip chữ lên Text Track"],
     subtitle: ["Phụ đề", "Thêm clip phụ đề lên Subtitle Track"],
@@ -522,6 +529,14 @@ function switchPanel(button) {
   $("assetTitle").textContent = t;
   $("assetSubtitle").textContent = sub;
 
+  const isAi = activePanel === "ai";
+  $("aiStudioContainer").hidden = !isAi;
+  $("mediaWorkspaceBody").hidden = isAi;
+  if (isAi) {
+    aiStudioPanel?.render();
+    return;
+  }
+
   const isQuickCreate = ["text", "subtitle", "overlay", "effect"].includes(activePanel);
   $("quickCreatePanel").hidden = !isQuickCreate;
   $("dropZone").hidden = isQuickCreate;
@@ -530,6 +545,112 @@ function switchPanel(button) {
     $("quickCreateInput").value = "";
   }
   renderAssets();
+}
+
+function openAiSettingsModal() {
+  const modal = $("aiSettingsModal");
+  const body = $("aiSettingsBody");
+  body.replaceChildren();
+  modal.hidden = false;
+
+  const warn = document.createElement("div");
+  warn.className = "ai-security-note";
+  warn.textContent = "Lưu ý bảo mật: API Key được lưu cục bộ trong localStorage của trình duyệt (không lưu vào tệp dự án hay GitHub). Không dùng chung máy tính khi nhập key trả phí.";
+  body.append(warn);
+
+  const cfg = aiProviderManager.config;
+  const sections = [
+    ["llm", "LLM (Trợ lý & Auto Edit)", [["local", "Local Rules (Offline)"], ["openai-compatible", "OpenAI-compatible API"]]],
+    ["stt", "Speech-to-Text (Auto Captions)", [["browser-speech", "Web Speech API (Trình duyệt)"], ["whisper-api", "Whisper API"]]],
+    ["translation", "Dịch phụ đề (Translation)", [["llm", "Dùng LLM ở trên"], ["libretranslate", "LibreTranslate API"]]],
+    ["tts", "Text-to-Speech (Giọng đọc)", [["browser-tts", "Browser SpeechSynthesis"], ["openai-tts", "OpenAI TTS API"]]],
+    ["vision", "Tách nền (Background Removal)", [["local-canvas", "Local Chroma Key"], ["custom-http", "External Vision API"]]],
+  ];
+
+  const inputs = {};
+  for (const [key, title, modes] of sections) {
+    const box = document.createElement("div");
+    box.className = "ai-card";
+    const h = document.createElement("strong");
+    h.textContent = title;
+    const modeSel = document.createElement("select");
+    modeSel.className = "tool-select";
+    for (const [mVal, mLbl] of modes) {
+      const o = document.createElement("option");
+      o.value = mVal;
+      o.textContent = mLbl;
+      modeSel.append(o);
+    }
+    modeSel.value = cfg[key].mode;
+
+    const epIn = document.createElement("input");
+    epIn.className = "search-box";
+    epIn.placeholder = "Endpoint URL";
+    epIn.value = cfg[key].endpoint || "";
+
+    const modIn = document.createElement("input");
+    modIn.className = "search-box";
+    modIn.placeholder = "Model (nếu có)";
+    modIn.value = cfg[key].model || "";
+
+    const keyIn = document.createElement("input");
+    keyIn.className = "search-box";
+    keyIn.type = "password";
+    keyIn.placeholder = "API Key (tùy chọn)";
+    keyIn.value = cfg[key].apiKey || "";
+
+    const testBtn = document.createElement("button");
+    testBtn.className = "btn btn-outline btn-small";
+    testBtn.textContent = "Kiểm tra kết nối";
+    testBtn.onclick = async () => {
+      saveAll();
+      try {
+        const res = await aiProviderManager.testConnection(key);
+        toast(res.message);
+      } catch (e) {
+        toast(`Lỗi kết nối: ${e.message}`);
+      }
+    };
+
+    inputs[key] = { modeSel, epIn, modIn, keyIn };
+    box.append(h, modeSel, epIn, modIn, keyIn, testBtn);
+    body.append(box);
+  }
+
+  const saveAll = () => {
+    const next = {};
+    for (const [key, refs] of Object.entries(inputs)) {
+      next[key] = {
+        mode: refs.modeSel.value,
+        endpoint: refs.epIn.value.trim(),
+        model: refs.modIn.value.trim(),
+        apiKey: refs.keyIn.value.trim(),
+      };
+    }
+    aiProviderManager.saveConfig(next);
+  };
+
+  const footer = document.createElement("div");
+  footer.className = "ai-list-row";
+  const saveBtn = document.createElement("button");
+  saveBtn.className = "btn btn-primary btn-small";
+  saveBtn.textContent = "Lưu cấu hình AI";
+  saveBtn.onclick = () => {
+    saveAll();
+    modal.hidden = true;
+    aiStudioPanel?.render();
+    toast("Đã lưu cấu hình AI Providers");
+  };
+  const clearBtn = document.createElement("button");
+  clearBtn.className = "btn btn-outline btn-small";
+  clearBtn.textContent = "Xóa toàn bộ API Key";
+  clearBtn.onclick = () => {
+    aiProviderManager.clearApiKeys();
+    openAiSettingsModal();
+    toast("Đã xóa toàn bộ API Key");
+  };
+  footer.append(saveBtn, clearBtn);
+  body.append(footer);
 }
 
 async function loadCoreEngine() {
@@ -601,6 +722,23 @@ async function boot() {
     previewEngine,
     onToast: toast,
   });
+
+  aiJobManager = new AIJobManager();
+  aiProviderManager = new AIProviderManager();
+  aiStudioPanel = new AIStudioPanel({
+    rootEl: $("aiStudioContainer"),
+    stateManager: state,
+    assetManager,
+    waveformEngine,
+    previewCanvasEl: $("previewCanvas"),
+    jobManager: aiJobManager,
+    providerManager: aiProviderManager,
+    onOpenSettings: openAiSettingsModal,
+    onToast: toast,
+  });
+
+  $("aiSettingsBtn").onclick = openAiSettingsModal;
+  $("closeAiSettingsModal").onclick = () => ($("aiSettingsModal").hidden = true);
 
   exportManager = new ExportManager();
 
@@ -910,5 +1048,5 @@ window.addEventListener("beforeunload", (event) => {
 
 boot().catch((error) => {
   console.error(error);
-  toast("Không khởi tạo được BK edit. Hãy build WebAssembly và chạy qua máy chủ local.");
+  toast("Không khởi tạo được Zú Editer. Hãy build WebAssembly và chạy qua máy chủ local.");
 });
